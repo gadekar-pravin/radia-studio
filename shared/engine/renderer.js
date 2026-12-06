@@ -43,8 +43,8 @@ export function renderSceneToCanvas(canvas, scene, options = {}) {
 
   const dpr = options.pixelRatio || Math.min(window.devicePixelRatio || 1, 2);
   const rect = canvas.getBoundingClientRect();
-  const cssWidth = Math.max(1, Math.round(rect.width || canvas.clientWidth || 320));
-  const cssHeight = Math.max(1, Math.round(rect.height || canvas.clientHeight || 100));
+  const cssWidth = Math.max(1, Math.round(canvas.clientWidth || rect.width || 320));
+  const cssHeight = Math.max(1, Math.round(canvas.clientHeight || rect.height || 100));
 
   const targetW = Math.round(cssWidth * dpr);
   const targetH = Math.round(cssHeight * dpr);

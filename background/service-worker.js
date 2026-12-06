@@ -316,7 +316,8 @@ function samplePageColors() {
     totals.set(parsed.hex, prev);
   }
 
-  // Always check documentElement and body first for page backdrop
+  // Always check documentElement and body first for page backdrop;
+  // only sample root text color from body (never unstyled <html> default #000000).
   let rootBgFound = false;
   for (const rootEl of [document.documentElement, document.body]) {
     if (!rootEl) continue;
@@ -326,8 +327,11 @@ function samplePageColors() {
       addCandidate(bg, 120, 0, 0);
       rootBgFound = true;
     }
-    const fg = parseCssColor(cs.color);
-    if (fg) addCandidate(fg, 0, 0, 25);
+  }
+  const textRoot = document.body || document.documentElement;
+  if (textRoot && (textRoot.innerText || '').trim().length > 0) {
+    const fg = parseCssColor(getComputedStyle(textRoot).color);
+    if (fg) addCandidate(fg, 0, 0, 12);
   }
 
   // If neither <html> nor <body> sets an opaque background, sample the browser's actual canvas color

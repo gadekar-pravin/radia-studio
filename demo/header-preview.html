@@ -121,7 +121,12 @@
       overflow: hidden;
       border: 1px solid rgba(255, 255, 255, 0.14);
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
-      transition: max-width 0.2s ease;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .preview-frame {
+        transition: max-width 0.2s ease;
+      }
     }
 
     .preview-frame[data-mode="wide"] {
