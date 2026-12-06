@@ -141,7 +141,8 @@ function updateTabSwitchBanner() {
   const src = state.scene?.palette?.source;
   const isTabDerived =
     src?.status === 'sampled' || src?.status === 'limited' || src?.status === 'fallback';
-  const sampledTabId = state.lastSampledTab?.tabId ?? null;
+  const sampledTabId =
+    typeof src?.tabId === 'number' ? src.tabId : (state.lastSampledTab?.tabId ?? null);
   const switchedAway =
     isTabDerived &&
     sampledTabId !== null &&

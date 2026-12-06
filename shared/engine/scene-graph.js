@@ -115,6 +115,9 @@ export function validateScene(raw) {
       status: String(scene.palette?.source?.status || 'starter'),
       lowSeparation: Boolean(scene.palette?.source?.lowSeparation),
       sampledAt: Number(scene.palette?.source?.sampledAt || Date.now()),
+      tabId: typeof scene.palette?.source?.tabId === 'number' ? scene.palette.source.tabId : null,
+      windowId:
+        typeof scene.palette?.source?.windowId === 'number' ? scene.palette.source.windowId : null,
     },
     swatches: Array.isArray(scene.palette?.swatches) && scene.palette.swatches.length > 0
       ? scene.palette.swatches.map(normalizeHex).filter(Boolean).slice(0, 6)

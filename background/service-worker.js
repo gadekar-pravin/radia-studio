@@ -316,8 +316,50 @@ function samplePageColors() {
     totals.set(parsed.hex, prev);
   }
 
+  const SKIP_TEXT_PARENTS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
+
+  function hasDirectVisibleText(el) {
+    if (!el) return false;
+    for (let child = el.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType === 3 && child.nodeValue && child.nodeValue.trim().length > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function hasVisibleTextForColor(el, expectedColor) {
+    if (!el) return false;
+    const tag = el.tagName ? el.tagName.toUpperCase() : '';
+    if (tag === 'INPUT') {
+      const type = (el.getAttribute('type') || '').toLowerCase();
+      if (type === 'submit' || type === 'button' || type === 'reset') {
+        return typeof el.value === 'string' && el.value.trim().length > 0;
+      }
+      return false;
+    }
+    if (hasDirectVisibleText(el)) return true;
+
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (!node.nodeValue || !node.nodeValue.trim()) continue;
+      const parent = node.parentElement;
+      if (!parent) continue;
+      const pTag = parent.tagName ? parent.tagName.toUpperCase() : '';
+      if (SKIP_TEXT_PARENTS.has(pTag)) continue;
+      if (parent === el) return true;
+      const pcs = getComputedStyle(parent);
+      if (pcs.display === 'none' || pcs.visibility === 'hidden' || parseFloat(pcs.opacity) < 0.15) {
+        continue;
+      }
+      if (pcs.color === expectedColor) return true;
+    }
+    return false;
+  }
+
   // Always check documentElement and body first for page backdrop;
-  // only sample root text color from body (never unstyled <html> default #000000).
+  // only sample body text color when body has its own direct non-whitespace text.
   let rootBgFound = false;
   for (const rootEl of [document.documentElement, document.body]) {
     if (!rootEl) continue;
@@ -328,9 +370,8 @@ function samplePageColors() {
       rootBgFound = true;
     }
   }
-  const textRoot = document.body || document.documentElement;
-  if (textRoot && (textRoot.innerText || '').trim().length > 0) {
-    const fg = parseCssColor(getComputedStyle(textRoot).color);
+  if (document.body && hasDirectVisibleText(document.body)) {
+    const fg = parseCssColor(getComputedStyle(document.body).color);
     if (fg) addCandidate(fg, 0, 0, 12);
   }
 
@@ -442,15 +483,17 @@ function samplePageColors() {
       }
     }
 
-    // Text color
-    const textCol = parseCssColor(cs.color);
-    if (textCol) {
-      if (isInteractive) {
-        addCandidate(textCol, 0, 5 * inFoldBoost, 6);
-      } else if (isHeading) {
-        addCandidate(textCol, 0, 6 * inFoldBoost, 14 * inFoldBoost);
-      } else {
-        addCandidate(textCol, 0, 0, 3 * inFoldBoost);
+    // Text color (only when this element actually renders visible text in this color)
+    if (hasVisibleTextForColor(el, cs.color)) {
+      const textCol = parseCssColor(cs.color);
+      if (textCol) {
+        if (isInteractive) {
+          addCandidate(textCol, 0, 5 * inFoldBoost, 6);
+        } else if (isHeading) {
+          addCandidate(textCol, 0, 6 * inFoldBoost, 14 * inFoldBoost);
+        } else {
+          addCandidate(textCol, 0, 0, 3 * inFoldBoost);
+        }
       }
     }
 
@@ -486,17 +529,23 @@ async function sampleTabToPalette(tab) {
       func: samplePageColors,
     });
     const payload = injectionResults?.[0]?.result;
+    const sourceTabId = typeof tab?.id === 'number' ? tab.id : null;
+    const sourceWindowId = typeof tab?.windowId === 'number' ? tab.windowId : null;
     if (!payload || !Array.isArray(payload.candidates) || payload.candidates.length === 0) {
       return createFallbackPalette({
         hostname: payload?.hostname || hostname,
         status: 'fallback',
         lowSeparation: false,
         sampledAt: Date.now(),
+        tabId: sourceTabId,
+        windowId: sourceWindowId,
       });
     }
     return buildPaletteFromCandidates(payload.candidates, {
       hostname: payload.hostname || hostname,
       sampledAt: Date.now(),
+      tabId: sourceTabId,
+      windowId: sourceWindowId,
     });
   } catch (err) {
     console.warn('[Radia] executeScript unavailable on tab, using fallback:', err?.message || err);
@@ -757,6 +806,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           );
           const saved = await persistDraft(validated);
           await setPendingSampleUndo(null);
+          const restoredSrc = saved.scene.palette?.source;
+          const restoredTab =
+            typeof restoredSrc?.tabId === 'number'
+              ? { tabId: restoredSrc.tabId, windowId: restoredSrc.windowId ?? null }
+              : null;
+          await setLastSampledTab(restoredTab);
 
           await broadcastMessage({
             type: 'DRAFT_UPDATED',
@@ -764,6 +819,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             commandType: 'restore_snapshot',
             originClientId: message.clientId || null,
             pendingSampleUndo: null,
+            sampledTab: restoredTab,
             saveError: lastSaveError,
           });
 

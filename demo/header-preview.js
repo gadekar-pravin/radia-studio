@@ -58,6 +58,7 @@ for (const btn of frameBtns) {
     for (const b of frameBtns) {
       b.setAttribute('aria-pressed', String(b === btn));
     }
+    updateDimensionsLabel();
     requestAnimationFrame(updateDimensionsLabel);
   });
 }

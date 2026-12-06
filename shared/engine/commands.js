@@ -57,6 +57,8 @@ export function executeCommand(currentScene, command) {
           status: String(p.source?.status ?? 'sampled'),
           lowSeparation: Boolean(p.source?.lowSeparation),
           sampledAt: Number(p.source?.sampledAt || Date.now()),
+          tabId: typeof p.source?.tabId === 'number' ? p.source.tabId : null,
+          windowId: typeof p.source?.windowId === 'number' ? p.source.windowId : null,
         },
         swatches: nextSwatches.length > 0 ? nextSwatches : next.palette.swatches,
         roles: nextRoles,

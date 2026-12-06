@@ -173,6 +173,8 @@ export function createFallbackPalette({
   presetId = 'obsidian-indigo',
   sampledAt = Date.now(),
   lowSeparation = false,
+  tabId = null,
+  windowId = null,
 } = {}) {
   const preset =
     STARTER_PALETTES.find((p) => p.id === presetId) || STARTER_PALETTES[0];
@@ -182,6 +184,8 @@ export function createFallbackPalette({
       status,
       lowSeparation,
       sampledAt,
+      tabId: typeof tabId === 'number' ? tabId : null,
+      windowId: typeof windowId === 'number' ? windowId : null,
     },
     swatches: [...preset.swatches],
     roles: { ...preset.roles },
@@ -356,6 +360,8 @@ export function buildPaletteFromCandidates(candidates = [], meta = {}) {
       status: meta.status || (orderedSwatches.length <= 1 ? 'limited' : 'sampled'),
       lowSeparation,
       sampledAt,
+      tabId: typeof meta.tabId === 'number' ? meta.tabId : null,
+      windowId: typeof meta.windowId === 'number' ? meta.windowId : null,
     },
     swatches: orderedSwatches,
     roles: {
