@@ -48,11 +48,31 @@ async function enqueueDraftOp(fn) {
   }
 }
 
-async function readAuthoritativeDraft() {
+async function readAuthoritativeDraft(unsavedFallbackScene = null) {
   if (unsavedDraft) {
     return { ok: true, scene: unsavedDraft };
   }
-  return loadDraft();
+  const loaded = await loadDraft();
+  if (!loaded.ok) {
+    return loaded;
+  }
+  // If the service worker restarted after a failed save, recover the higher-revision
+  // unsaved scene held by the still-open UI surface instead of reverting to stale storage.
+  if (unsavedFallbackScene && typeof unsavedFallbackScene === 'object') {
+    const validatedFallback = validateScene(unsavedFallbackScene);
+    const storedRev = Number(loaded.scene?.revision || 0);
+    if (!loaded.scene || validatedFallback.revision > storedRev) {
+      unsavedDraft = validatedFallback;
+      if (!lastSaveError) {
+        lastSaveError = {
+          message: 'Previous save did not persist to browser storage.',
+          isQuotaError: false,
+        };
+      }
+      return { ok: true, scene: validatedFallback };
+    }
+  }
+  return loaded;
 }
 
 async function persistDraft(nextScene) {
@@ -78,9 +98,43 @@ async function broadcastMessage(payload) {
   }
 }
 
-async function resolveLiveStudioTab() {
+async function resolveLiveStudioTab(excludeTabId = null) {
+  const studioUrl = chrome.runtime.getURL('studio/studio.html');
   const storedId = await getStudioTabId();
-  if (typeof storedId !== 'number') {
+
+  // Preferred Chrome 116+ check: verify an actual studio/studio.html TAB context is open
+  // (works without `tabs` permission and catches tabs navigated away or duplicated).
+  if (typeof chrome.runtime.getContexts === 'function') {
+    try {
+      const contexts = await chrome.runtime.getContexts({
+        contextTypes: ['TAB'],
+        documentUrls: [studioUrl],
+      });
+      const liveContexts = (contexts || []).filter(
+        (c) => typeof c.tabId === 'number' && c.tabId >= 0 && c.tabId !== excludeTabId
+      );
+      if (liveContexts.length === 0) {
+        if (storedId !== null) {
+          await setStudioTabId(null);
+        }
+        return null;
+      }
+      const preferred =
+        liveContexts.find((c) => c.tabId === storedId) || liveContexts[0];
+      if (preferred.tabId !== storedId) {
+        await setStudioTabId(preferred.tabId);
+      }
+      return {
+        tabId: preferred.tabId,
+        windowId: typeof preferred.windowId === 'number' ? preferred.windowId : null,
+      };
+    } catch (err) {
+      console.warn('[Radia] runtime.getContexts failed, falling back to tabs.get:', err);
+    }
+  }
+
+  // Fallback when getContexts is unavailable
+  if (typeof storedId !== 'number' || storedId === excludeTabId) {
     return null;
   }
   try {
@@ -526,15 +580,16 @@ chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
   });
 });
 
-// Clear tracked Studio tab ownership whenever the Studio tab closes
+// Clear or reassign tracked Studio tab ownership whenever a tab closes
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   const studioTabId = await getStudioTabId();
   if (studioTabId !== null && studioTabId === tabId) {
     await setStudioTabId(null);
+    const remaining = await resolveLiveStudioTab(tabId);
     await broadcastMessage({
       type: 'STUDIO_STATUS_CHANGED',
-      studioOpen: false,
-      studioTabId: null,
+      studioOpen: Boolean(remaining),
+      studioTabId: remaining?.tabId ?? null,
     });
   }
 });
@@ -545,6 +600,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   (async () => {
     try {
+      if (message.type === 'STUDIO_UNLOADING') {
+        const closingTabId = typeof sender?.tab?.id === 'number' ? sender.tab.id : null;
+        const remaining = await resolveLiveStudioTab(closingTabId);
+        if (!remaining) {
+          await setStudioTabId(null);
+        }
+        await broadcastMessage({
+          type: 'STUDIO_STATUS_CHANGED',
+          studioOpen: Boolean(remaining),
+          studioTabId: remaining?.tabId ?? null,
+        });
+        sendResponse({ ok: true, studioOpen: Boolean(remaining) });
+        return;
+      }
+
       if (message.type === 'OPEN_OR_FOCUS_STUDIO') {
         const result = await enqueueDraftOp(async () => openOrFocusStudioTab());
         sendResponse(result);
@@ -553,7 +623,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       if (message.type === 'GET_STATE') {
         const result = await enqueueDraftOp(async () => {
-          const loaded = await readAuthoritativeDraft();
+          const loaded = await readAuthoritativeDraft(message.unsavedFallbackScene || null);
           const lastSampledTab = await getLastSampledTab();
           const pendingSampleUndo = await getPendingSampleUndo();
 
@@ -606,7 +676,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       if (message.type === 'DISPATCH_COMMAND') {
         const result = await enqueueDraftOp(async () => {
-          const loaded = await readAuthoritativeDraft();
+          const loaded = await readAuthoritativeDraft(message.unsavedFallbackScene || null);
           if (!loaded.ok) {
             return {
               ok: false,
@@ -651,13 +721,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       if (message.type === 'RESTORE_SNAPSHOT') {
         const result = await enqueueDraftOp(async () => {
-          const loaded = await readAuthoritativeDraft();
+          const loaded = await readAuthoritativeDraft(message.unsavedFallbackScene || null);
           if (!loaded.ok) {
             return {
               ok: false,
               scene: null,
               error: `Storage read failed: ${loaded.error}`,
               isQuotaError: false,
+            };
+          }
+
+          // Reject stale cross-surface Undo/Redo so one surface can never overwrite newer edits from another surface
+          if (
+            typeof message.baseRevision === 'number' &&
+            loaded.scene &&
+            loaded.scene.revision !== message.baseRevision
+          ) {
+            return {
+              ok: false,
+              stale: true,
+              scene: loaded.scene,
+              saveError: lastSaveError,
+              error: 'Draft was updated on another surface',
             };
           }
 

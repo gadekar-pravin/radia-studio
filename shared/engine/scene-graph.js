@@ -28,6 +28,7 @@ export function createDefaultScene(palette = null, presetId = 'quiet-left-hero')
     revision: 1,
     id: 'draft_active',
     title: hostLabel,
+    titleCustomized: false,
     presetId: preset.id,
     canvas: {
       width: CANVAS_WIDTH,
@@ -89,6 +90,7 @@ export function validateScene(raw) {
   scene.revision = Number.isInteger(scene.revision) && scene.revision > 0 ? scene.revision : 1;
   scene.id = typeof scene.id === 'string' && scene.id ? scene.id : 'draft_active';
   scene.title = typeof scene.title === 'string' && scene.title.trim() ? scene.title.trim() : fallback.title;
+  scene.titleCustomized = Boolean(raw.titleCustomized);
   scene.presetId = typeof scene.presetId === 'string' ? scene.presetId : 'quiet-left-hero';
 
   scene.canvas = {
@@ -139,7 +141,7 @@ export function validateScene(raw) {
       name: 'Motif',
       visible: motifGroup?.visible !== false,
       opacity: clampNum(motifGroup?.opacity, 0, 1, 1),
-      items: Array.isArray(motifGroup?.items) && motifGroup.items.length > 0
+      items: Array.isArray(motifGroup?.items)
         ? motifGroup.items
         : fallback.groups[0].items,
     },

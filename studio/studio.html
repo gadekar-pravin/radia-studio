@@ -324,7 +324,10 @@
                   </svg>
                   <span>Motif</span>
                 </button>
-                <output id="val-opacity-motif" for="slider-opacity-motif" class="slider-val tabular-nums">100%</output>
+                <div class="group-row-actions">
+                  <output id="val-opacity-motif" for="slider-opacity-motif" class="slider-val tabular-nums">100%</output>
+                  <button type="button" id="btn-clear-motif" class="group-clear-btn" aria-label="Clear Motif group">Clear</button>
+                </div>
               </div>
               <input type="range" id="slider-opacity-motif" class="studio-slider" aria-label="Motif group opacity" min="0" max="1" step="0.01" value="1">
             </div>

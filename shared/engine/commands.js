@@ -62,8 +62,8 @@ export function executeCommand(currentScene, command) {
         roles: nextRoles,
       };
 
-      // Update default auto-title if it still follows the auto-generated pattern
-      if (p.source?.hostname && (!next.title || next.title.endsWith(' Header'))) {
+      // Update auto-generated title only if the user has not explicitly customized it
+      if (p.source?.hostname && !next.titleCustomized) {
         next.title = `${p.source.hostname} Header`;
       }
       changed = true;
@@ -298,6 +298,7 @@ export function executeCommand(currentScene, command) {
       const trimmed = String(command.title || '').trim();
       if (trimmed && trimmed !== next.title) {
         next.title = trimmed.slice(0, 80);
+        next.titleCustomized = true;
         changed = true;
       }
       break;

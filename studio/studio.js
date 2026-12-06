@@ -41,7 +41,8 @@ const BRUSH_ROLES = ['ink', 'accent', 'secondary'];
 
 const state = {
   scene: null,
-  previewScene: null, // Temporary local preview while dragging a slider or pivot handle
+  previewScene: null, // Temporary local preview while dragging a slider
+  pendingPivot: null, // Kept independently from previewScene so incoming updates never cancel a pivot drag
   activeRole: 'accent',
   showGuides: true,
   brush: {
@@ -49,16 +50,20 @@ const state = {
     opacity: 0.9,
     strokeRole: 'ink',
     mirror: true,
+    folds: 12,
   },
   // Pointer interaction state
   interactionMode: null, // 'draw' | 'pivot' | null
   activePointerId: null,
   activeStroke: null,
+  committingStroke: null,
+  strokeCommitInFlight: false,
   pivotHovered: false,
   rafPending: false,
   // Sync & history
   history: createHistoryManager(50),
   historyInFlight: false,
+  hasUnsavedError: false,
   consumedUndoRevision: null,
   renderedSwatchesKey: '',
   copyTimer: null,
@@ -113,6 +118,7 @@ const els = {
   valBrushOpacity: document.getElementById('val-brush-opacity'),
   brushStrokeRoles: document.getElementById('brush-stroke-roles'),
   btnVisMotif: document.getElementById('btn-vis-motif'),
+  btnClearMotif: document.getElementById('btn-clear-motif'),
   sliderOpacityMotif: document.getElementById('slider-opacity-motif'),
   valOpacityMotif: document.getElementById('val-opacity-motif'),
   btnVisInk: document.getElementById('btn-vis-ink'),
@@ -131,7 +137,16 @@ const motifFillRoleButtons = new Map();
 const brushRoleButtons = new Map();
 
 function activeScene() {
-  return state.previewScene || state.scene;
+  const base = state.previewScene || state.scene;
+  if (!base) return null;
+  if (!state.pendingPivot) return base;
+  return {
+    ...base,
+    canvas: {
+      ...base.canvas,
+      pivot: { ...state.pendingPivot },
+    },
+  };
 }
 
 function getMotifItem(scene) {
@@ -156,10 +171,12 @@ function syncSliderVisual(slider, valueText) {
 
 function showSaveError(err) {
   if (!err) {
+    state.hasUnsavedError = false;
     els.saveErrorBanner.hidden = true;
     els.saveErrorText.textContent = '';
     return;
   }
+  state.hasUnsavedError = true;
   els.saveErrorBanner.hidden = false;
   els.saveErrorText.textContent = err.isQuotaError
     ? 'Save failed — browser storage quota reached. Export your SVG/CSS before closing Studio.'
@@ -214,18 +231,24 @@ function renderCanvasOnly() {
   const scene = activeScene();
   if (!scene) return;
   const motif = getMotifItem(scene);
-  const folds = motif?.symmetry || 12;
+  const folds = motif?.symmetry ?? state.brush.folds;
 
   renderSceneToCanvas(els.studioCanvas, scene, {
     showGuides: state.showGuides,
     guideFolds: folds,
     guideMirror: state.brush.mirror,
     pivotActive: state.pivotHovered || state.interactionMode === 'pivot',
-    activeStroke: state.activeStroke,
+    activeStroke: state.activeStroke || state.committingStroke,
   });
 
   const pivot = scene.canvas?.pivot || { x: CANVAS_WIDTH / 2, y: CANVAS_HEIGHT / 2 };
   els.canvasMeta.textContent = `${CANVAS_WIDTH}×${CANVAS_HEIGHT} · Pivot (${Math.round(pivot.x)}, ${Math.round(pivot.y)}) · Draw for mirrored ink or drag pivot handle`;
+}
+
+function syncExportLock() {
+  const locked = Boolean(state.strokeCommitInFlight);
+  els.btnCopyCss.setAttribute('aria-disabled', String(locked));
+  els.btnExportSvg.setAttribute('aria-disabled', String(locked));
 }
 
 function createRolePills(container, roleKeys, map, onSelect) {
@@ -453,9 +476,13 @@ function renderAll() {
   // Undo / Redo (aria-disabled keeps buttons reachable in roving toolbar)
   els.btnUndo.setAttribute('aria-disabled', String(!state.history.canUndo()));
   els.btnRedo.setAttribute('aria-disabled', String(!state.history.canRedo()));
+  syncExportLock();
 
   // Symmetry folds toolbar
-  const folds = motif?.symmetry || 12;
+  if (motif) {
+    state.brush.folds = motif.symmetry;
+  }
+  const folds = motif?.symmetry ?? state.brush.folds;
   els.foldsReadout.textContent = `${folds}×`;
   els.btnFoldsDec.setAttribute('aria-disabled', String(folds <= 2));
   els.btnFoldsInc.setAttribute('aria-disabled', String(folds >= 24));
@@ -469,7 +496,7 @@ function renderAll() {
 
   // Presets
   for (const [presetId, btn] of presetButtons.entries()) {
-    btn.setAttribute('aria-pressed', String(scene.presetId === presetId));
+    btn.setAttribute('aria-pressed', String(Boolean(motif) && scene.presetId === presetId));
   }
 
   // Semantic Roles & Swatches
@@ -481,7 +508,24 @@ function renderAll() {
   }
   renderSwatches(palette);
 
-  // Lotus Ring Motif Sliders & Role Bindings
+  // Lotus Ring Motif Sliders & Role Bindings (disable cleanly if Motif group was cleared)
+  const hasMotif = Boolean(motif);
+  for (const slider of [
+    els.sliderRadius,
+    els.sliderHeight,
+    els.sliderSharpness,
+    els.sliderFillOpacity,
+    els.sliderStrokeWidth,
+  ]) {
+    slider.disabled = !hasMotif;
+  }
+  for (const { btn } of motifStrokeRoleButtons.values()) {
+    btn.disabled = !hasMotif;
+  }
+  for (const { btn } of motifFillRoleButtons.values()) {
+    btn.disabled = !hasMotif;
+  }
+
   if (motif) {
     const radius = Math.round(motif.params.radius);
     const height = Math.round(motif.params.height);
@@ -531,6 +575,7 @@ function renderAll() {
   // Ordered Groups
   if (motifGroup) {
     els.btnVisMotif.setAttribute('aria-pressed', String(Boolean(motifGroup.visible)));
+    els.btnClearMotif.disabled = (motifGroup.items?.length || 0) === 0;
     const pct = `${Math.round((motifGroup.opacity ?? 1) * 100)}%`;
     els.sliderOpacityMotif.value = String(motifGroup.opacity ?? 1);
     els.valOpacityMotif.textContent = pct;
@@ -554,8 +599,9 @@ async function dispatchCommand(command) {
       type: 'DISPATCH_COMMAND',
       command,
       clientId: CLIENT_ID,
+      unsavedFallbackScene: state.hasUnsavedError ? state.scene : null,
     });
-    if (!res) return;
+    if (!res) return null;
     if (res.changed && res.previousScene) {
       state.history.push(res.previousScene);
     }
@@ -567,8 +613,10 @@ async function dispatchCommand(command) {
       res.ok ? res.saveError || null : { message: res.error, isQuotaError: res.isQuotaError }
     );
     renderAll();
+    return res;
   } catch (err) {
     console.error('[Radia Studio] Dispatch command failed:', err);
+    return null;
   }
 }
 
@@ -583,8 +631,18 @@ async function handleUndo() {
     const res = await chrome.runtime.sendMessage({
       type: 'RESTORE_SNAPSHOT',
       scene: candidate,
+      baseRevision: outgoing?.revision,
       clientId: CLIENT_ID,
+      unsavedFallbackScene: state.hasUnsavedError ? outgoing : null,
     });
+    if (res?.stale) {
+      state.history.clear();
+      if (res.scene) state.scene = res.scene;
+      state.previewScene = null;
+      showSaveError(res.saveError || null);
+      renderAll();
+      return;
+    }
     if (res?.scene) {
       state.history.undo(outgoing);
       state.scene = res.scene;
@@ -615,8 +673,18 @@ async function handleRedo() {
     const res = await chrome.runtime.sendMessage({
       type: 'RESTORE_SNAPSHOT',
       scene: candidate,
+      baseRevision: outgoing?.revision,
       clientId: CLIENT_ID,
+      unsavedFallbackScene: state.hasUnsavedError ? outgoing : null,
     });
+    if (res?.stale) {
+      state.history.clear();
+      if (res.scene) state.scene = res.scene;
+      state.previewScene = null;
+      showSaveError(res.saveError || null);
+      renderAll();
+      return;
+    }
     if (res?.scene) {
       state.history.redo(outgoing);
       state.scene = res.scene;
@@ -637,9 +705,13 @@ async function handleRedo() {
 }
 
 function setFolds(nextFolds) {
-  const motif = getMotifItem(state.scene);
-  if (!motif) return;
   const clamped = Math.max(2, Math.min(24, Math.round(nextFolds)));
+  state.brush.folds = clamped;
+  const motif = getMotifItem(state.scene);
+  if (!motif) {
+    renderAll();
+    return;
+  }
   if (clamped === motif.symmetry) return;
   dispatchCommand({
     type: 'set_motif_params',
@@ -726,6 +798,7 @@ function reportCopyResult(ok) {
 }
 
 async function handleCopyCss() {
+  if (state.strokeCommitInFlight) return;
   const scene = activeScene();
   if (!scene) return;
   const css = serializeSceneToCss(scene, '.hero-banner');
@@ -738,6 +811,7 @@ async function handleCopyCss() {
 }
 
 function handleExportSvg() {
+  if (state.strokeCommitInFlight) return;
   const scene = activeScene();
   if (!scene) return;
   const svg = serializeSceneToSvg(scene);
@@ -807,7 +881,7 @@ function bindCanvasEvents() {
 
     if (isNearPivot(event)) {
       state.interactionMode = 'pivot';
-      state.previewScene = cloneScene(state.scene);
+      state.pendingPivot = { ...state.scene.canvas.pivot };
       updateCanvasCursor();
       scheduleCanvasRender();
       return;
@@ -826,7 +900,7 @@ function bindCanvasEvents() {
     state.activeStroke = {
       type: 'stroke',
       brush: 'constant_ink',
-      symmetry: motif?.symmetry || 12,
+      symmetry: motif?.symmetry ?? state.brush.folds,
       mirror: state.brush.mirror,
       style: {
         strokeRole: state.brush.strokeRole,
@@ -860,8 +934,8 @@ function bindCanvasEvents() {
 
     const pt = clientToSceneCoords(event);
 
-    if (state.interactionMode === 'pivot' && state.previewScene) {
-      state.previewScene.canvas.pivot = {
+    if (state.interactionMode === 'pivot' && state.pendingPivot) {
+      state.pendingPivot = {
         x: Math.round(pt.x),
         y: Math.round(pt.y),
       };
@@ -885,7 +959,7 @@ function bindCanvasEvents() {
     }
   });
 
-  function finishPointerInteraction(event) {
+  async function finishPointerInteraction(event) {
     if (event.pointerId !== state.activePointerId) return;
     if (canvas.hasPointerCapture(event.pointerId)) {
       canvas.releasePointerCapture(event.pointerId);
@@ -896,13 +970,18 @@ function bindCanvasEvents() {
     state.activePointerId = null;
     updateCanvasCursor();
 
-    if (mode === 'pivot' && state.previewScene) {
-      const { x, y } = state.previewScene.canvas.pivot;
+    if (mode === 'pivot' && state.pendingPivot) {
+      const targetPivot = { ...state.pendingPivot };
       const orig = state.scene.canvas.pivot;
-      if (x !== orig.x || y !== orig.y) {
-        dispatchCommand({ type: 'set_pivot', x, y });
+      if (targetPivot.x !== orig.x || targetPivot.y !== orig.y) {
+        try {
+          await dispatchCommand({ type: 'set_pivot', x: targetPivot.x, y: targetPivot.y });
+        } finally {
+          state.pendingPivot = null;
+          renderCanvasOnly();
+        }
       } else {
-        state.previewScene = null;
+        state.pendingPivot = null;
         scheduleCanvasRender();
       }
       return;
@@ -911,8 +990,27 @@ function bindCanvasEvents() {
     if (mode === 'draw' && state.activeStroke) {
       const stroke = state.activeStroke;
       state.activeStroke = null;
-      if (stroke.points.length > 0) {
-        dispatchCommand({ type: 'add_stroke', stroke });
+      // Ignore accidental 1-point clicks (< 2 points or < 3px total travel)
+      let totalTravel = 0;
+      for (let i = 1; i < stroke.points.length; i++) {
+        totalTravel += Math.hypot(
+          stroke.points[i].dx - stroke.points[i - 1].dx,
+          stroke.points[i].dy - stroke.points[i - 1].dy
+        );
+      }
+      if (stroke.points.length >= 2 && totalTravel >= 3) {
+        state.committingStroke = stroke;
+        state.strokeCommitInFlight = true;
+        syncExportLock();
+        scheduleCanvasRender();
+        try {
+          await dispatchCommand({ type: 'add_stroke', stroke });
+        } finally {
+          state.committingStroke = null;
+          state.strokeCommitInFlight = false;
+          syncExportLock();
+          renderCanvasOnly();
+        }
       } else {
         scheduleCanvasRender();
       }
@@ -1069,12 +1167,12 @@ function bindEvents() {
   }
   els.btnFoldsDec.addEventListener('click', () => {
     if (els.btnFoldsDec.getAttribute('aria-disabled') === 'true') return;
-    const folds = getMotifItem(state.scene)?.symmetry || 12;
+    const folds = getMotifItem(state.scene)?.symmetry ?? state.brush.folds;
     setFolds(folds - 1);
   });
   els.btnFoldsInc.addEventListener('click', () => {
     if (els.btnFoldsInc.getAttribute('aria-disabled') === 'true') return;
-    const folds = getMotifItem(state.scene)?.symmetry || 12;
+    const folds = getMotifItem(state.scene)?.symmetry ?? state.brush.folds;
     setFolds(folds + 1);
   });
 
@@ -1168,11 +1266,15 @@ function bindEvents() {
     announce('Cleared ink strokes');
   });
 
-  // Group Visibility & Opacity
+  // Group Visibility, Clear Motif & Opacity
   els.btnVisMotif.addEventListener('click', () => {
     const grp = getGroup(state.scene, 'motif');
     if (!grp) return;
     dispatchCommand({ type: 'set_group_props', groupId: 'motif', visible: !grp.visible });
+  });
+  els.btnClearMotif.addEventListener('click', () => {
+    dispatchCommand({ type: 'clear_group', groupId: 'motif' });
+    announce('Cleared motif group');
   });
   els.btnVisInk.addEventListener('click', () => {
     const grp = getGroup(state.scene, 'ink');
@@ -1181,6 +1283,15 @@ function bindEvents() {
   });
   bindGroupOpacitySlider(els.sliderOpacityMotif, els.valOpacityMotif, 'motif');
   bindGroupOpacitySlider(els.sliderOpacityInk, els.valOpacityInk, 'ink');
+
+  // Notify worker if this Studio tab navigates away or unloads
+  window.addEventListener('pagehide', async () => {
+    try {
+      await chrome.runtime.sendMessage({ type: 'STUDIO_UNLOADING' });
+    } catch {
+      // Ignore during teardown
+    }
+  });
 
   // Keyboard Shortcuts (native Cmd/Ctrl+C strictly preserved)
   document.addEventListener('keydown', (event) => {
@@ -1203,7 +1314,7 @@ function bindEvents() {
         }
         return;
       }
-      if (key === 'e') {
+      if (key === 'e' && !isTextField) {
         event.preventDefault();
         handleExportSvg();
         return;
@@ -1245,6 +1356,14 @@ function bindEvents() {
     if (message.type === 'DRAFT_UPDATED') {
       const isSelfOrigin = message.originClientId && message.originClientId === CLIENT_ID;
       if (message.scene) {
+        const isNewerExternal =
+          !isSelfOrigin &&
+          (!state.scene || message.scene.revision > state.scene.revision);
+        if (isNewerExternal) {
+          // Invalidate local undo/redo so cross-surface Undo never erases the other surface's edits;
+          // toolbar recolor pendingSampleUndo is pushed fresh immediately afterward.
+          state.history.clear();
+        }
         maybeConsumePendingUndo(message.pendingSampleUndo, message.scene);
         if (!state.scene || message.scene.revision >= state.scene.revision) {
           state.scene = message.scene;

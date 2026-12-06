@@ -873,6 +873,35 @@
   gap: 8px;
 }
 
+.group-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.group-clear-btn {
+  min-block-size: 22px;
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(248, 113, 113, 0.32);
+  background-color: rgba(248, 113, 113, 0.08);
+  color: #FECACA;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.group-clear-btn:hover:not(:disabled) {
+  background-color: rgba(248, 113, 113, 0.2);
+  border-color: rgba(248, 113, 113, 0.55);
+}
+
+.group-clear-btn:disabled,
+.studio-slider:disabled,
+.role-pill-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
 .vis-toggle {
   display: inline-flex;
   align-items: center;

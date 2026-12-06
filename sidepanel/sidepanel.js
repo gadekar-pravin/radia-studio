@@ -36,6 +36,7 @@ const state = {
   renderedSwatchesKey: '',
   history: createHistoryManager(50),
   historyInFlight: false,
+  hasUnsavedError: false,
   copyTimer: null,
   lastCopyAnnouncement: '',
 };
@@ -83,10 +84,12 @@ function announce(text) {
 
 function showSaveError(err) {
   if (!err) {
+    state.hasUnsavedError = false;
     els.saveErrorBanner.hidden = true;
     els.saveErrorText.textContent = '';
     return;
   }
+  state.hasUnsavedError = true;
   els.saveErrorBanner.hidden = false;
   els.saveErrorText.textContent = err.isQuotaError
     ? 'Save failed — browser storage quota reached. Export your SVG/CSS now.'
@@ -359,6 +362,7 @@ async function dispatchCommand(command, { animate = false } = {}) {
       type: 'DISPATCH_COMMAND',
       command,
       clientId: CLIENT_ID,
+      unsavedFallbackScene: state.hasUnsavedError ? state.scene : null,
     });
     if (!res) return;
     if (res.changed && res.previousScene) {
@@ -386,8 +390,17 @@ async function handleUndo() {
     const res = await chrome.runtime.sendMessage({
       type: 'RESTORE_SNAPSHOT',
       scene: candidate,
+      baseRevision: outgoing?.revision,
       clientId: CLIENT_ID,
+      unsavedFallbackScene: state.hasUnsavedError ? outgoing : null,
     });
+    if (res?.stale) {
+      state.history.clear();
+      if (res.scene) state.scene = res.scene;
+      showSaveError(res.saveError || null);
+      renderAll();
+      return;
+    }
     if (res?.scene) {
       state.history.undo(outgoing);
       state.scene = res.scene;
@@ -416,8 +429,17 @@ async function handleRedo() {
     const res = await chrome.runtime.sendMessage({
       type: 'RESTORE_SNAPSHOT',
       scene: candidate,
+      baseRevision: outgoing?.revision,
       clientId: CLIENT_ID,
+      unsavedFallbackScene: state.hasUnsavedError ? outgoing : null,
     });
+    if (res?.stale) {
+      state.history.clear();
+      if (res.scene) state.scene = res.scene;
+      showSaveError(res.saveError || null);
+      renderAll();
+      return;
+    }
     if (res?.scene) {
       state.history.redo(outgoing);
       state.scene = res.scene;
@@ -595,6 +617,14 @@ function bindEvents() {
     if (message.type === 'DRAFT_UPDATED') {
       const isSelfOrigin = message.originClientId && message.originClientId === CLIENT_ID;
       if (message.scene) {
+        const isNewerExternal =
+          !isSelfOrigin &&
+          (!state.scene || message.scene.revision > state.scene.revision);
+        if (isNewerExternal) {
+          // Invalidate local undo/redo so cross-surface Undo never erases the other surface's edits;
+          // toolbar recolor pendingSampleUndo is pushed fresh immediately afterward.
+          state.history.clear();
+        }
         maybeConsumePendingUndo(message.pendingSampleUndo, message.scene);
         if (!state.scene || message.scene.revision >= state.scene.revision) {
           state.scene = message.scene;
