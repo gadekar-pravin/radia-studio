@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Radia Studio — Side Panel</title>
+  <link rel="stylesheet" href="../shared/styles/design-tokens.css">
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <div class="panel-shell">
+    <header class="panel-header">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" fill="#151C2C" stroke="rgba(148,163,184,0.35)" stroke-width="1"/>
+          <path d="M12 4.5 C13.5 8 15 9.5 19.5 12 C15 14.5 13.5 16 12 19.5 C10.5 16 9 14.5 4.5 12 C9 9.5 10.5 8 12 4.5 Z" fill="rgba(96,165,250,0.22)" stroke="#60A5FA" stroke-width="1.35" stroke-linejoin="round"/>
+          <circle cx="12" cy="12" r="2.2" fill="#38BDF8"/>
+        </svg>
+        <div class="brand-copy">
+          <h1>Radia Studio</h1>
+          <p id="source-badge" class="source-badge">Starter palette</p>
+        </div>
+      </div>
+
+      <div class="history-actions" role="group" aria-label="History">
+        <button type="button" id="btn-undo" class="icon-btn" aria-label="Undo" title="Undo (Cmd/Ctrl+Z)" disabled>
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M8.5 5.5L4 10l4.5 4.5M4.5 10H13a3.5 3.5 0 0 1 0 7h-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button type="button" id="btn-redo" class="icon-btn" aria-label="Redo" title="Redo (Cmd/Ctrl+Shift+Z)" disabled>
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M11.5 5.5L16 10l-4.5 4.5M15.5 10H7a3.5 3.5 0 0 0 0 7h2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="panel-main">
+      <!-- Save error banner (hidden unless storage write fails) -->
+      <div id="save-error-banner" class="banner banner-error" role="alert" hidden>
+        <span id="save-error-text"></span>
+      </div>
+
+      <!-- Tab-switch hint banner -->
+      <div id="tab-switch-banner" class="banner banner-info" hidden>
+        <span id="tab-switch-text"></span>
+      </div>
+
+      <!-- Low-separation notice with 1-click starter fallback -->
+      <div id="low-sep-banner" class="banner banner-warn" hidden>
+        <span class="banner-copy">Limited color contrast on this page.</span>
+        <button type="button" id="btn-use-starter" class="inline-action-btn">Use Starter Palette</button>
+      </div>
+
+      <!-- Wide Header Preview Card -->
+      <section class="card preview-card" aria-labelledby="preview-heading">
+        <div class="card-header">
+          <h2 id="preview-heading">Header Preview <span class="dim-label tabular-nums">1600×500</span></h2>
+          <button
+            type="button"
+            id="btn-toggle-headline"
+            class="toggle-chip"
+            aria-pressed="true"
+          >
+            Headline overlay
+          </button>
+        </div>
+
+        <div id="preview-stage" class="preview-stage">
+          <canvas id="preview-canvas" aria-label="Wide geometric header preview"></canvas>
+          <div id="headline-overlay" class="headline-overlay" aria-hidden="true">
+            <span class="mock-eyebrow">NEW RELEASE</span>
+            <p class="mock-title">Design systems that move with your brand.</p>
+            <span class="mock-cta">Get started →</span>
+          </div>
+        </div>
+
+        <!-- Primary Export Actions beside preview -->
+        <div class="export-bar">
+          <div class="copy-wrap">
+            <button
+              type="button"
+              id="btn-copy-css"
+              class="btn btn-primary copy-button"
+            >
+              <svg class="btn-icon icon-copy" viewBox="0 0 20 20" aria-hidden="true">
+                <rect x="7" y="7" width="9" height="10" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/>
+                <path d="M5 13H4.8A1.8 1.8 0 0 1 3 11.2V4.8A1.8 1.8 0 0 1 4.8 3h6.4A1.8 1.8 0 0 1 13 4.8V5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+              <svg class="btn-icon icon-check" viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M4.5 10.5L8.2 14.2L15.5 6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span class="btn-label">Copy CSS</span>
+            </button>
+            <span id="copy-status" class="copy-tip" role="status"></span>
+          </div>
+
+          <button type="button" id="btn-download-svg" class="btn btn-secondary">
+            <svg class="btn-icon" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M10 3.5v9m0 0l-3.5-3.5M10 12.5l3.5-3.5M4 15.5h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Download SVG</span>
+          </button>
+        </div>
+
+        <!-- Layout Presets -->
+        <div class="presets-block">
+          <span class="sublabel">Layout Preset</span>
+          <div id="preset-list" class="preset-grid" role="group" aria-label="Header layout presets"></div>
+        </div>
+      </section>
+
+      <!-- Page Colors & Semantic Roles Card -->
+      <section class="card palette-card" aria-labelledby="palette-heading">
+        <div class="card-header">
+          <h2 id="palette-heading">Page Colors</h2>
+          <button type="button" id="btn-swap-bg-accent" class="swap-btn">
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M4 7h11m0 0l-3-3m3 3l-3 3M16 13H5m0 0l3-3m-3 3l3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Swap BG ↔ Accent</span>
+          </button>
+        </div>
+
+        <!-- Active Semantic Roles -->
+        <div class="roles-grid" id="roles-grid" role="group" aria-label="Color roles"></div>
+
+        <!-- Sampled Page Swatches -->
+        <div class="swatches-block">
+          <div class="swatches-header">
+            <span id="swatches-caption" class="sublabel">Sampled swatches</span>
+            <span class="hint-text">Click a swatch to assign active role</span>
+          </div>
+          <div id="swatches-list" class="swatches-list"></div>
+        </div>
+
+        <!-- Curated Starter Palettes -->
+        <div class="starters-block">
+          <span class="sublabel">Starter Palettes</span>
+          <div id="starters-list" class="starters-grid"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Centralized polite live region for non-copy status updates -->
+    <div id="live-status" class="visually-hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>

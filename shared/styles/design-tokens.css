@@ -1,0 +1,100 @@
+/**
+ * Radia Studio — Obsidian Design Tokens
+ * Strict chrome isolation: sampled page colors NEVER alter UI buttons, text, borders,
+ * or keyboard focus indicators.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* Fixed Studio Surfaces */
+  --surface-canvas: #0A0C10;
+  --surface-panel: #10141D;
+  --surface-card: #151A25;
+  --surface-elevated: #1C2333;
+  --surface-hover: #232C40;
+
+  /* Hairlines */
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+
+  /* Typography */
+  --text-primary: #F3F4F6;
+  --text-secondary: #A1AAB8;
+  --text-muted: #7C8596;
+
+  /* Fixed WCAG-Compliant UI Accent & Focus (never driven by sampled page colors) */
+  --ui-accent: #3B82F6;
+  --ui-accent-hover: #2563EB;
+  --ui-accent-text: #FFFFFF;
+  --ui-focus: #60A5FA;
+
+  /* Status Colors */
+  --status-success: #34D399;
+  --status-warning: #FBBF24;
+  --status-warning-bg: rgba(251, 191, 36, 0.12);
+  --status-error: #F87171;
+  --status-error-bg: rgba(248, 113, 113, 0.14);
+
+  /* Radii & Spacing */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Font Stacks */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--surface-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+/* Fixed, high-contrast keyboard focus ring isolated from page colors */
+:where(button, a, input, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Visually hidden utility (accessible to screen readers) */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}

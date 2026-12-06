@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Radia Studio — Live Header Preview Page</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #090B10;
+      --panel: #111520;
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #F3F4F6;
+      --muted: #9CA3AF;
+      --accent: #3B82F6;
+      --focus: #60A5FA;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    :where(button, textarea):focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: 2px;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 24px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-title {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .topbar-title h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .topbar-title p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .frame-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .pill-btn {
+      min-block-size: 32px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #171D2B;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .pill-btn:hover {
+      color: var(--text);
+      border-color: rgba(255, 255, 255, 0.22);
+    }
+
+    .pill-btn[aria-pressed="true"] {
+      background: rgba(59, 130, 246, 0.18);
+      border-color: rgba(96, 165, 250, 0.55);
+      color: #EFF6FF;
+    }
+
+    main {
+      padding: 28px 24px 48px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+      align-items: center;
+    }
+
+    /* Resizable Frame Stage */
+    .stage-wrapper {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .stage-meta {
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .preview-frame {
+      width: 100%;
+      max-width: 1440px;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+      transition: max-width 0.2s ease;
+    }
+
+    .preview-frame[data-mode="wide"] {
+      max-width: 1440px;
+    }
+    .preview-frame[data-mode="wide"] .hero-banner {
+      min-height: 300px;
+    }
+
+    .preview-frame[data-mode="narrow"] {
+      max-width: 420px;
+    }
+    .preview-frame[data-mode="narrow"] .hero-banner {
+      min-height: 380px;
+    }
+
+    .preview-frame[data-mode="fluid"] {
+      max-width: 100%;
+    }
+
+    /* Target Hero Element (styled by pasted Radia Studio CSS) */
+    .hero-banner {
+      position: relative;
+      display: flex;
+      align-items: center;
+      padding: 44px clamp(24px, 5vw, 64px);
+      min-height: 320px;
+      background-color: #0B1120;
+      color: #F8FAFC;
+    }
+
+    .hero-banner.light-text {
+      color: #F8FAFC;
+    }
+
+    .hero-banner.dark-text {
+      color: #0F172A;
+    }
+
+    .hero-content {
+      position: relative;
+      z-index: 1;
+      max-width: 560px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .hero-badge {
+      align-self: flex-start;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      background: rgba(148, 163, 184, 0.16);
+      border: 1px solid rgba(148, 163, 184, 0.3);
+    }
+
+    .hero-content h2 {
+      margin: 0;
+      font-size: clamp(26px, 3.6vw, 42px);
+      line-height: 1.1;
+      letter-spacing: -0.03em;
+      text-wrap: balance;
+    }
+
+    .hero-content p {
+      margin: 0;
+      font-size: 15px;
+      line-height: 1.55;
+      opacity: 0.86;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 6px;
+    }
+
+    .hero-cta-primary {
+      display: inline-flex;
+      align-items: center;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 13.5px;
+      font-weight: 600;
+      border: none;
+      background: #F8FAFC;
+      color: #0F172A;
+      cursor: pointer;
+    }
+
+    .hero-banner.dark-text .hero-cta-primary {
+      background: #0F172A;
+      color: #F8FAFC;
+    }
+
+    .hero-cta-secondary {
+      display: inline-flex;
+      align-items: center;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 13.5px;
+      font-weight: 600;
+      border: 1px solid currentColor;
+      background: transparent;
+      color: inherit;
+      opacity: 0.85;
+      cursor: pointer;
+    }
+
+    /* CSS Paste Inspector */
+    .paste-panel {
+      width: 100%;
+      max-width: 960px;
+      padding: 18px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .paste-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .paste-header label {
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .paste-actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    .primary-btn {
+      min-block-size: 32px;
+      padding: 6px 14px;
+      border-radius: 8px;
+      border: none;
+      background: var(--accent);
+      color: #FFFFFF;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .primary-btn:hover {
+      background: #2563EB;
+    }
+
+    textarea {
+      width: 100%;
+      min-height: 110px;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #0A0D14;
+      color: #E2E8F0;
+      font-family: 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.45;
+      resize: vertical;
+    }
+
+    .paste-status {
+      font-size: 12px;
+      color: #34D399;
+      min-height: 18px;
+    }
+  </style>
+  <style id="radia-pasted-style"></style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-title">
+      <h1>Client Landing Page — Header Integration Test</h1>
+      <p>Paste CSS copied from Radia Studio to verify legibility and responsive framing.</p>
+    </div>
+    <div class="frame-controls" role="group" aria-label="Container dimensions">
+      <button type="button" class="pill-btn" data-frame="wide" aria-pressed="true">Wide Shallow (1440×300)</button>
+      <button type="button" class="pill-btn" data-frame="narrow" aria-pressed="false">Narrow Tall (420×380)</button>
+      <button type="button" class="pill-btn" data-frame="fluid" aria-pressed="false">Fluid Viewport</button>
+      <button type="button" class="pill-btn" id="btn-toggle-text" aria-pressed="false">Dark Headline Text</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="stage-wrapper" aria-label="Live header preview">
+      <div id="stage-meta" class="stage-meta">Container: Wide Shallow (1440×300)</div>
+      <div id="preview-frame" class="preview-frame" data-mode="wide">
+        <div id="hero-banner" class="hero-banner light-text">
+          <div class="hero-content">
+            <span class="hero-badge">Product Launch</span>
+            <h2>Geometric headers matched to your site in seconds.</h2>
+            <p>Sample any page’s palette, preview a headline-ready motif beside the source, and drop clean vector CSS straight into production.</p>
+            <div class="hero-actions">
+              <button type="button" class="hero-cta-primary">Start Building</button>
+              <button type="button" class="hero-cta-secondary">View Docs</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="paste-panel" aria-label="CSS snippet input">
+      <div class="paste-header">
+        <label for="css-input">Paste Radia Studio CSS (.hero-banner)</label>
+        <div class="paste-actions">
+          <button type="button" id="btn-apply-css" class="primary-btn">Apply CSS</button>
+          <button type="button" id="btn-reset-css" class="pill-btn">Reset</button>
+        </div>
+      </div>
+      <textarea id="css-input" placeholder="Click 'Copy CSS' in Radia Studio, then paste here (Cmd/Ctrl+V) — applies automatically."></textarea>
+      <div id="paste-status" class="paste-status" role="status"></div>
+    </section>
+  </main>
+
+  <script type="module" src="header-preview.js"></script>
+</body>
+</html>
