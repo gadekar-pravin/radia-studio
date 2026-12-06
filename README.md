@@ -2,13 +2,17 @@
 
 **Turn page colors into editable geometric SVG and CSS header patterns.**
 
+`Chrome 116+` · `Manifest V3` · `Zero Build / Zero Dependencies` · `100% Local (Zero-LLM)`
+
 Radia Studio is a zero-build, Manifest V3 Chrome Extension (Chrome 116+) for designers and frontend developers. Click the toolbar icon on any website to sample its live DOM colors into semantic palette roles, preview a headline-ready `1600×500` geometric Lotus Ring header right beside the page in the Chrome Side Panel, refine symmetry and mirrored freehand ink in the Full-Page Studio, and export clean SVG or copy-ready responsive CSS in seconds.
 
 ## Demo
 
 https://github.com/user-attachments/assets/c1e5a616-aa2a-4716-9fb4-846441b5253c
 
-A 54-second walkthrough: sampling stripe.com, swapping background and accent, drawing mirrored strokes in the Full-Page Studio, and pasting the copied CSS into the preview page at wide and narrow sizes. Recorded with [demo-video](https://github.com/gadekar-pravin/demo-video).
+A 54-second end-to-end walkthrough: sampling `stripe.com`, swapping background and accent with Corner Bloom in the Side Panel, adjusting symmetry folds and sketching mirrored coral ink with instant undo/redo in the Full-Page Studio, and pasting the self-contained CSS into wide desktop (`1440×300`) and narrow mobile (`420×380`) hero layouts.
+
+[Download MP4 (6.5 MB)](https://github.com/gadekar-pravin/demo-video/raw/main/docs/radia-studio-demo.mp4) · Recorded automatically from [`radia-studio.demo.json`](https://github.com/gadekar-pravin/demo-video/blob/main/examples/radia-studio.demo.json) using [demo-video](https://github.com/gadekar-pravin/demo-video).
 
 ---
 
@@ -162,3 +166,7 @@ All color sampling, vector rendering, and SVG/CSS exports run **100% locally** i
 
 - **Product & Technical Spec:** [`spec.md`](spec.md)
 - **Verification Record:** [`docs/m3-verification.md`](docs/m3-verification.md) — covers Canvas 2D vs. SVG pixel parity (`1600×500`), responsive CSS framing in `demo/header-preview.html`, cross-surface concurrency/persistence, edge-case sampling fixtures, contrast isolation, and `prefers-reduced-motion` compliance.
+
+---
+
+Built by **Pravin Gadekar** · Demo video automated with [demo-video](https://github.com/gadekar-pravin/demo-video).
