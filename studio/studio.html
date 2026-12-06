@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Radia Studio — Full-Page Editor</title>
+  <link rel="stylesheet" href="../shared/styles/design-tokens.css">
+  <link rel="stylesheet" href="studio.css">
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- Surface 1: Single Translucent Top Toolbar -->
+    <header class="studio-topbar">
+      <div class="topbar-brand">
+        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" fill="#151C2C" stroke="rgba(148,163,184,0.35)" stroke-width="1"/>
+          <path d="M12 4.5 C13.5 8 15 9.5 19.5 12 C15 14.5 13.5 16 12 19.5 C10.5 16 9 14.5 4.5 12 C9 9.5 10.5 8 12 4.5 Z" fill="rgba(96,165,250,0.22)" stroke="#60A5FA" stroke-width="1.35" stroke-linejoin="round"/>
+          <circle cx="12" cy="12" r="2.2" fill="#38BDF8"/>
+        </svg>
+        <div class="title-block">
+          <input
+            type="text"
+            id="title-input"
+            class="title-input"
+            maxlength="80"
+            value="Radia Header"
+            aria-label="Artwork title"
+            spellcheck="false"
+          >
+          <span id="source-badge" class="source-pill">Starter palette</span>
+        </div>
+      </div>
+
+      <div
+        id="studio-toolbar"
+        class="toolbar-controls"
+        role="toolbar"
+        focusgroup="toolbar wrap"
+        aria-label="Studio controls"
+        aria-controls="studio-canvas"
+      >
+        <!-- History -->
+        <div class="tb-group" role="group" aria-label="History">
+          <button
+            type="button"
+            id="btn-undo"
+            class="tb-btn tb-icon-btn"
+            aria-label="Undo"
+            aria-disabled="true"
+            title="Undo (Cmd/Ctrl+Z)"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M8.5 5.5L4 10l4.5 4.5M4.5 10H13a3.5 3.5 0 0 1 0 7h-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <button
+            type="button"
+            id="btn-redo"
+            class="tb-btn tb-icon-btn"
+            aria-label="Redo"
+            aria-disabled="true"
+            title="Redo (Cmd/Ctrl+Shift+Z)"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M11.5 5.5L16 10l-4.5 4.5M15.5 10H7a3.5 3.5 0 0 0 0 7h2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+
+        <span role="separator" aria-orientation="vertical" class="tb-sep"></span>
+
+        <!-- Symmetry Folds (Quick Presets + Stepper 2-24) -->
+        <div class="tb-group" role="group" aria-label="Symmetry folds">
+          <span class="tb-label" aria-hidden="true">Folds</span>
+          <button type="button" class="tb-btn tb-fold-pill tabular-nums" data-folds="6" aria-pressed="false" title="6 symmetry folds">6</button>
+          <button type="button" class="tb-btn tb-fold-pill tabular-nums" data-folds="8" aria-pressed="false" title="8 symmetry folds">8</button>
+          <button type="button" class="tb-btn tb-fold-pill tabular-nums" data-folds="12" aria-pressed="true" title="12 symmetry folds">12</button>
+          <button type="button" class="tb-btn tb-fold-pill tabular-nums" data-folds="16" aria-pressed="false" title="16 symmetry folds">16</button>
+          <div class="folds-stepper">
+            <button type="button" id="btn-folds-dec" class="tb-btn tb-step-btn" aria-label="Decrease symmetry folds" title="Decrease folds">−</button>
+            <span id="folds-readout" class="folds-readout tabular-nums" aria-hidden="true">12×</span>
+            <button type="button" id="btn-folds-inc" class="tb-btn tb-step-btn" aria-label="Increase symmetry folds" title="Increase folds">+</button>
+          </div>
+        </div>
+
+        <span role="separator" aria-orientation="vertical" class="tb-sep"></span>
+
+        <!-- Mirror, Guides, Snap Pivot -->
+        <div class="tb-group" role="group" aria-label="Canvas options">
+          <button
+            type="button"
+            id="btn-mirror"
+            class="tb-btn tb-toggle"
+            aria-pressed="true"
+            title="Toggle Kaleidoscope Mirror (M)"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M10 3v14M6.5 6.5L3.5 10l3 3.5M13.5 6.5l3 3.5-3 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Mirror</span>
+          </button>
+          <button
+            type="button"
+            id="btn-guides"
+            class="tb-btn tb-toggle"
+            aria-pressed="true"
+            title="Toggle Symmetry &amp; Frame Guides (G)"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2"/>
+              <path d="M10 3v14M3 10h14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+            </svg>
+            <span>Guides</span>
+          </button>
+          <button
+            type="button"
+            id="btn-snap-pivot"
+            class="tb-btn"
+            title="Snap Composition Pivot to Center (0)"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <circle cx="10" cy="10" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+              <path d="M10 2.5v3M10 14.5v3M2.5 10h3M14.5 10h3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+            <span>Center Pivot</span>
+          </button>
+        </div>
+
+        <span role="separator" aria-orientation="vertical" class="tb-sep"></span>
+
+        <!-- Export Actions -->
+        <div class="tb-group" role="group" aria-label="Export">
+          <button type="button" id="btn-copy-css" class="tb-btn tb-primary copy-button" title="Copy Responsive CSS Hero Snippet">
+            <svg class="icon-copy" viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="7" y="7" width="9" height="10" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/>
+              <path d="M5 13H4.8A1.8 1.8 0 0 1 3 11.2V4.8A1.8 1.8 0 0 1 4.8 3h6.4A1.8 1.8 0 0 1 13 4.8V5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+            <svg class="icon-check" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M4.5 10.5L8.2 14.2L15.5 6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span class="btn-label">Copy CSS</span>
+          </button>
+          <button type="button" id="btn-export-svg" class="tb-btn tb-secondary" title="Export Editable SVG (Cmd/Ctrl+E)">
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M10 3.5v9m0 0l-3.5-3.5M10 12.5l3.5-3.5M4 15.5h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Export SVG</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Obsidian Canvas + Solid Right Inspector -->
+    <div class="studio-workspace">
+      <main class="canvas-stage-area">
+        <!-- Non-dismissed Save Failure / Quota Alert Banner -->
+        <div id="save-error-banner" class="banner banner-error" role="alert" hidden>
+          <span id="save-error-text"></span>
+        </div>
+
+        <div class="canvas-container">
+          <div id="canvas-frame" class="canvas-frame">
+            <canvas
+              id="studio-canvas"
+              aria-label="Interactive 1600 by 500 radial geometry canvas. Draw to add mirrored ink strokes or drag the blue pivot handle to reposition the composition."
+            ></canvas>
+          </div>
+          <div class="canvas-footer">
+            <span id="canvas-meta" class="canvas-meta tabular-nums">1600×500 · Pivot (1180, 250) · Draw for mirrored ink or drag pivot handle</span>
+            <span class="shortcuts-legend" aria-hidden="true">
+              <kbd>[</kbd><kbd>]</kbd> Brush · <kbd>M</kbd> Mirror · <kbd>G</kbd> Guides · <kbd>0</kbd> Center · <kbd>⌘Z</kbd> Undo
+            </span>
+          </div>
+        </div>
+      </main>
+
+      <!-- Surface 2: Single Solid Right Inspector -->
+      <aside class="inspector" aria-label="Studio Inspector">
+        <!-- Section 1: Palette & Roles -->
+        <section class="inspector-section" aria-labelledby="sec-palette">
+          <div class="sec-header">
+            <h2 id="sec-palette">Palette &amp; Roles</h2>
+            <button type="button" id="btn-swap-bg-accent" class="swap-btn">
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M4 7h11m0 0l-3-3m3 3l-3 3M16 13H5m0 0l3-3m-3 3l3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span>Swap BG ↔ Accent</span>
+            </button>
+          </div>
+
+          <div id="low-sep-banner" class="banner banner-warn" hidden>
+            <span>Limited color contrast.</span>
+            <button type="button" id="btn-use-starter" class="inline-action-btn">Use Starter</button>
+          </div>
+
+          <div id="roles-grid" class="roles-grid" role="group" aria-label="Palette semantic roles"></div>
+
+          <div class="subblock">
+            <div class="subblock-row">
+              <span id="swatches-caption" class="sublabel">Sampled swatches</span>
+              <span class="hint-text">Click to assign active role</span>
+            </div>
+            <div id="swatches-list" class="swatches-list"></div>
+          </div>
+
+          <div class="subblock">
+            <span class="sublabel">Starter Palettes</span>
+            <div id="starters-list" class="starters-grid"></div>
+          </div>
+        </section>
+
+        <!-- Section 2: Lotus Ring Motif -->
+        <section class="inspector-section" aria-labelledby="sec-motif">
+          <div class="sec-header">
+            <h2 id="sec-motif">Lotus Ring Motif</h2>
+          </div>
+
+          <div class="subblock">
+            <span class="sublabel">Layout Preset</span>
+            <div id="preset-list" class="preset-grid" role="group" aria-label="Lotus Ring layout presets"></div>
+          </div>
+
+          <div class="sliders-stack">
+            <div class="slider-field">
+              <div class="slider-header">
+                <label for="slider-radius">Ring Radius</label>
+                <output id="val-radius" for="slider-radius" class="slider-val tabular-nums">132 px</output>
+              </div>
+              <input type="range" id="slider-radius" class="studio-slider" min="24" max="420" step="2" value="132">
+            </div>
+
+            <div class="slider-field">
+              <div class="slider-header">
+                <label for="slider-height">Petal Height</label>
+                <output id="val-height" for="slider-height" class="slider-val tabular-nums">158 px</output>
+              </div>
+              <input type="range" id="slider-height" class="studio-slider" min="20" max="360" step="2" value="158">
+            </div>
+
+            <div class="slider-field">
+              <div class="slider-header">
+                <label for="slider-sharpness">Sharpness</label>
+                <output id="val-sharpness" for="slider-sharpness" class="slider-val tabular-nums">62%</output>
+              </div>
+              <input type="range" id="slider-sharpness" class="studio-slider" min="0.1" max="1" step="0.02" value="0.62">
+            </div>
+
+            <div class="slider-field">
+              <div class="slider-header">
+                <label for="slider-fill-opacity">Fill Opacity</label>
+                <output id="val-fill-opacity" for="slider-fill-opacity" class="slider-val tabular-nums">14%</output>
+              </div>
+              <input type="range" id="slider-fill-opacity" class="studio-slider" min="0" max="0.85" step="0.01" value="0.14">
+            </div>
+
+            <div class="slider-field">
+              <div class="slider-header">
+                <label for="slider-stroke-width">Stroke Width</label>
+                <output id="val-stroke-width" for="slider-stroke-width" class="slider-val tabular-nums">2.2 px</output>
+              </div>
+              <input type="range" id="slider-stroke-width" class="studio-slider" min="0.5" max="12" step="0.5" value="2.2">
+            </div>
+          </div>
+
+          <div class="role-binding-row">
+            <span class="sublabel">Stroke Role</span>
+            <div id="motif-stroke-roles" class="role-pills" role="group" aria-label="Motif stroke color role"></div>
+          </div>
+
+          <div class="role-binding-row">
+            <span class="sublabel">Fill Role</span>
+            <div id="motif-fill-roles" class="role-pills" role="group" aria-label="Motif fill color role"></div>
+          </div>
+        </section>
+
+        <!-- Section 3: Ink Brush -->
+        <section class="inspector-section" aria-labelledby="sec-ink">
+          <div class="sec-header">
+            <h2 id="sec-ink">Ink Brush <span id="ink-count-badge" class="count-badge tabular-nums">0</span></h2>
+            <button type="button" id="btn-clear-ink" class="danger-ghost-btn" disabled>Clear Ink</button>
+          </div>
+
+          <div class="sliders-stack">
+            <div class="slider-field">
+              <div class="slider-header">
+                <label for="slider-brush-size">Brush Size</label>
+                <output id="val-brush-size" for="slider-brush-size" class="slider-val tabular-nums">3.0 px</output>
+              </div>
+              <input type="range" id="slider-brush-size" class="studio-slider" min="1" max="20" step="0.5" value="3">
+            </div>
+
+            <div class="slider-field">
+              <div class="slider-header">
+                <label for="slider-brush-opacity">Brush Opacity</label>
+                <output id="val-brush-opacity" for="slider-brush-opacity" class="slider-val tabular-nums">90%</output>
+              </div>
+              <input type="range" id="slider-brush-opacity" class="studio-slider" min="0.1" max="1" step="0.05" value="0.9">
+            </div>
+          </div>
+
+          <div class="role-binding-row">
+            <span class="sublabel">Ink Color Role</span>
+            <div id="brush-stroke-roles" class="role-pills" role="group" aria-label="Ink brush color role"></div>
+          </div>
+        </section>
+
+        <!-- Section 4: Ordered Groups -->
+        <section class="inspector-section" aria-labelledby="sec-groups">
+          <div class="sec-header">
+            <h2 id="sec-groups">Groups</h2>
+            <span class="hint-text">Ordered bottom → top</span>
+          </div>
+
+          <div class="groups-stack">
+            <div class="group-row">
+              <div class="group-row-top">
+                <button type="button" id="btn-vis-motif" class="vis-toggle" aria-pressed="true" aria-label="Toggle Motif group visibility">
+                  <svg class="eye-open" viewBox="0 0 20 20" aria-hidden="true">
+                    <path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                    <circle cx="10" cy="10" r="2.2" fill="currentColor"/>
+                  </svg>
+                  <svg class="eye-off" viewBox="0 0 20 20" aria-hidden="true">
+                    <path d="M3 3l14 14M6.2 6.4C4.2 7.6 2.9 9.4 2.5 10c.9 1.6 3.5 5 7.5 5 1.4 0 2.7-.4 3.8-1M9.5 5.1c.2 0 .3-.1.5-.1 4.7 0 7.5 5 7.5 5-.5.8-1.4 2-2.6 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                  </svg>
+                  <span>Motif</span>
+                </button>
+                <output id="val-opacity-motif" for="slider-opacity-motif" class="slider-val tabular-nums">100%</output>
+              </div>
+              <input type="range" id="slider-opacity-motif" class="studio-slider" aria-label="Motif group opacity" min="0" max="1" step="0.01" value="1">
+            </div>
+
+            <div class="group-row">
+              <div class="group-row-top">
+                <button type="button" id="btn-vis-ink" class="vis-toggle" aria-pressed="true" aria-label="Toggle Ink group visibility">
+                  <svg class="eye-open" viewBox="0 0 20 20" aria-hidden="true">
+                    <path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                    <circle cx="10" cy="10" r="2.2" fill="currentColor"/>
+                  </svg>
+                  <svg class="eye-off" viewBox="0 0 20 20" aria-hidden="true">
+                    <path d="M3 3l14 14M6.2 6.4C4.2 7.6 2.9 9.4 2.5 10c.9 1.6 3.5 5 7.5 5 1.4 0 2.7-.4 3.8-1M9.5 5.1c.2 0 .3-.1.5-.1 4.7 0 7.5 5 7.5 5-.5.8-1.4 2-2.6 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                  </svg>
+                  <span>Ink</span>
+                </button>
+                <output id="val-opacity-ink" for="slider-opacity-ink" class="slider-val tabular-nums">100%</output>
+              </div>
+              <input type="range" id="slider-opacity-ink" class="studio-slider" aria-label="Ink group opacity" min="0" max="1" step="0.01" value="1">
+            </div>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <!-- Status notifications placed outside role="toolbar" -->
+    <p id="copy-status" class="toast-status" role="status"></p>
+    <div id="live-status" class="visually-hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="studio.js"></script>
+</body>
+</html>

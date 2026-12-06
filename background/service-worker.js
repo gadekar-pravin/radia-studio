@@ -18,10 +18,12 @@ import { createDefaultScene, validateScene } from '../shared/engine/scene-graph.
 import {
   getLastSampledTab,
   getPendingSampleUndo,
+  getStudioTabId,
   loadDraft,
   saveDraft,
   setLastSampledTab,
   setPendingSampleUndo,
+  setStudioTabId,
 } from '../shared/storage/draft-store.js';
 
 // In-flight mutex for serialized draft writes during a service worker wake-up.
@@ -76,9 +78,59 @@ async function broadcastMessage(payload) {
   }
 }
 
+async function resolveLiveStudioTab() {
+  const storedId = await getStudioTabId();
+  if (typeof storedId !== 'number') {
+    return null;
+  }
+  try {
+    const tab = await chrome.tabs.get(storedId);
+    if (tab && typeof tab.id === 'number') {
+      return { tabId: tab.id, windowId: tab.windowId ?? null };
+    }
+  } catch {
+    // Tab was closed while worker was inactive or before onRemoved fired.
+  }
+  await setStudioTabId(null);
+  return null;
+}
+
+async function openOrFocusStudioTab() {
+  const live = await resolveLiveStudioTab();
+  if (live) {
+    try {
+      await chrome.tabs.update(live.tabId, { active: true });
+      if (typeof live.windowId === 'number') {
+        await chrome.windows.update(live.windowId, { focused: true });
+      }
+      await broadcastMessage({
+        type: 'STUDIO_STATUS_CHANGED',
+        studioOpen: true,
+        studioTabId: live.tabId,
+      });
+      return { ok: true, focused: true, studioTabId: live.tabId };
+    } catch {
+      // Tab disappeared right as we attempted to focus it; fall through to create a new one.
+      await setStudioTabId(null);
+    }
+  }
+
+  const studioUrl = chrome.runtime.getURL('studio/studio.html');
+  const created = await chrome.tabs.create({ url: studioUrl, active: true });
+  const newTabId = typeof created?.id === 'number' ? created.id : null;
+  await setStudioTabId(newTabId);
+  await broadcastMessage({
+    type: 'STUDIO_STATUS_CHANGED',
+    studioOpen: Boolean(newTabId),
+    studioTabId: newTabId,
+  });
+  return { ok: true, focused: false, studioTabId: newTabId };
+}
+
 function classifyTabUrl(url) {
   if (!url || typeof url !== 'string') {
-    return { scriptable: false, hostname: '' };
+    // When tab.url is omitted, let executeScript attempt injection and rely on its catch fallback
+    return { scriptable: true, hostname: '' };
   }
   try {
     const parsed = new URL(url);
@@ -229,11 +281,13 @@ function samplePageColors() {
     const rootScheme = document.documentElement
       ? (getComputedStyle(document.documentElement).colorScheme || '').toLowerCase()
       : '';
+    const schemeTokens = rootScheme.split(/\s+/).filter(Boolean);
+    const hasDark = schemeTokens.includes('dark');
+    const hasLight = schemeTokens.includes('light');
     const prefersDark =
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const isDarkCanvas =
-      rootScheme === 'dark' || (rootScheme.includes('dark') && prefersDark);
+    const isDarkCanvas = hasDark && (!hasLight || prefersDark);
     addCandidate({ hex: isDarkCanvas ? '#121212' : '#FFFFFF', a: 1 }, 120, 0, 0);
   }
 
@@ -378,7 +432,7 @@ async function sampleTabToPalette(tab) {
       return createFallbackPalette({
         hostname: payload?.hostname || hostname,
         status: 'fallback',
-        lowSeparation: true,
+        lowSeparation: false,
         sampledAt: Date.now(),
       });
     }
@@ -472,17 +526,52 @@ chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
   });
 });
 
-// Serialized message router for Side Panel (and Milestone 2 Studio)
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+// Clear tracked Studio tab ownership whenever the Studio tab closes
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const studioTabId = await getStudioTabId();
+  if (studioTabId !== null && studioTabId === tabId) {
+    await setStudioTabId(null);
+    await broadcastMessage({
+      type: 'STUDIO_STATUS_CHANGED',
+      studioOpen: false,
+      studioTabId: null,
+    });
+  }
+});
+
+// Serialized message router for Side Panel and Full-Page Studio
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message.type !== 'string') return false;
 
   (async () => {
     try {
+      if (message.type === 'OPEN_OR_FOCUS_STUDIO') {
+        const result = await enqueueDraftOp(async () => openOrFocusStudioTab());
+        sendResponse(result);
+        return;
+      }
+
       if (message.type === 'GET_STATE') {
         const result = await enqueueDraftOp(async () => {
           const loaded = await readAuthoritativeDraft();
           const lastSampledTab = await getLastSampledTab();
           const pendingSampleUndo = await getPendingSampleUndo();
+
+          // If Studio itself is requesting state (e.g. after reload or direct open),
+          // register its tab ID as the tracked Studio tab.
+          if (message.surface === 'studio' && typeof sender?.tab?.id === 'number') {
+            const prevStudioId = await getStudioTabId();
+            if (prevStudioId !== sender.tab.id) {
+              await setStudioTabId(sender.tab.id);
+              await broadcastMessage({
+                type: 'STUDIO_STATUS_CHANGED',
+                studioOpen: true,
+                studioTabId: sender.tab.id,
+              });
+            }
+          }
+
+          const liveStudio = await resolveLiveStudioTab();
 
           if (!loaded.ok) {
             return {
@@ -490,6 +579,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
               scene: createDefaultScene(createFallbackPalette({ status: 'starter' })),
               lastSampledTab,
               pendingSampleUndo: null,
+              studioOpen: Boolean(liveStudio),
+              studioTabId: liveStudio?.tabId ?? null,
               saveError: { message: `Storage read failed: ${loaded.error}`, isQuotaError: false },
             };
           }
@@ -504,6 +595,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             scene,
             lastSampledTab,
             pendingSampleUndo,
+            studioOpen: Boolean(liveStudio),
+            studioTabId: liveStudio?.tabId ?? null,
             saveError: lastSaveError,
           };
         });
@@ -538,6 +631,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             type: 'DRAFT_UPDATED',
             scene: saved.scene,
             commandType: message.command?.type || 'command',
+            originClientId: message.clientId || null,
             pendingSampleUndo: null,
             saveError: lastSaveError,
           });
@@ -579,6 +673,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             type: 'DRAFT_UPDATED',
             scene: saved.scene,
             commandType: 'restore_snapshot',
+            originClientId: message.clientId || null,
             pendingSampleUndo: null,
             saveError: lastSaveError,
           });

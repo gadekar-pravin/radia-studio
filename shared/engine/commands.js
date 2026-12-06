@@ -125,37 +125,66 @@ export function executeCommand(currentScene, command) {
       if (!item) break;
 
       if (patch.symmetry !== undefined) {
-        item.symmetry = Math.round(clamp(Number(patch.symmetry), 2, 24));
+        const val = Math.round(clamp(Number(patch.symmetry), 2, 24));
+        if (val !== item.symmetry) {
+          item.symmetry = val;
+          changed = true;
+        }
       }
       if (patch.mirror !== undefined) {
-        item.mirror = Boolean(patch.mirror);
+        const val = Boolean(patch.mirror);
+        if (val !== item.mirror) {
+          item.mirror = val;
+          changed = true;
+        }
       }
       if (patch.params && typeof patch.params === 'object') {
         if (patch.params.radius !== undefined) {
-          item.params.radius = clamp(Number(patch.params.radius), 24, 420);
+          const val = clamp(Number(patch.params.radius), 24, 420);
+          if (val !== item.params.radius) {
+            item.params.radius = val;
+            changed = true;
+          }
         }
         if (patch.params.height !== undefined) {
-          item.params.height = clamp(Number(patch.params.height), 20, 360);
+          const val = clamp(Number(patch.params.height), 20, 360);
+          if (val !== item.params.height) {
+            item.params.height = val;
+            changed = true;
+          }
         }
         if (patch.params.sharpness !== undefined) {
-          item.params.sharpness = clamp(Number(patch.params.sharpness), 0.1, 1.0);
+          const val = clamp(Number(patch.params.sharpness), 0.1, 1.0);
+          if (val !== item.params.sharpness) {
+            item.params.sharpness = val;
+            changed = true;
+          }
         }
         if (patch.params.fillOpacity !== undefined) {
-          item.params.fillOpacity = clamp(Number(patch.params.fillOpacity), 0, 0.85);
+          const val = clamp(Number(patch.params.fillOpacity), 0, 0.85);
+          if (val !== item.params.fillOpacity) {
+            item.params.fillOpacity = val;
+            changed = true;
+          }
         }
       }
       if (patch.style && typeof patch.style === 'object') {
-        if (VALID_ROLES.has(patch.style.strokeRole)) {
+        if (VALID_ROLES.has(patch.style.strokeRole) && patch.style.strokeRole !== item.style.strokeRole) {
           item.style.strokeRole = patch.style.strokeRole;
+          changed = true;
         }
-        if (VALID_ROLES.has(patch.style.fillRole)) {
+        if (VALID_ROLES.has(patch.style.fillRole) && patch.style.fillRole !== item.style.fillRole) {
           item.style.fillRole = patch.style.fillRole;
+          changed = true;
         }
         if (patch.style.width !== undefined) {
-          item.style.width = clamp(Number(patch.style.width), 0.5, 12);
+          const val = clamp(Number(patch.style.width), 0.5, 12);
+          if (val !== item.style.width) {
+            item.style.width = val;
+            changed = true;
+          }
         }
       }
-      changed = true;
       break;
     }
 
@@ -212,14 +241,17 @@ export function executeCommand(currentScene, command) {
       const x = clamp(Number(command.x), 0, CANVAS_WIDTH);
       const y = clamp(Number(command.y), 0, CANVAS_HEIGHT);
       if (!Number.isFinite(x) || !Number.isFinite(y)) break;
-      next.canvas.pivot = { x: Math.round(x), y: Math.round(y) };
+      const rx = Math.round(x);
+      const ry = Math.round(y);
+      if (rx === next.canvas.pivot.x && ry === next.canvas.pivot.y) break;
+      next.canvas.pivot = { x: rx, y: ry };
       // Align responsive CSS focal point with the pivot's horizontal third
       next.canvas.cssPosition =
-        x > CANVAS_WIDTH * 0.62
-          ? y > CANVAS_HEIGHT * 0.68
+        rx > CANVAS_WIDTH * 0.62
+          ? ry > CANVAS_HEIGHT * 0.68
             ? 'right bottom'
             : 'right center'
-          : x < CANVAS_WIDTH * 0.38
+          : rx < CANVAS_WIDTH * 0.38
             ? 'left center'
             : 'center';
       changed = true;
@@ -227,7 +259,16 @@ export function executeCommand(currentScene, command) {
     }
 
     case 'reset_pivot': {
-      next.canvas.pivot = { x: CANVAS_WIDTH / 2, y: CANVAS_HEIGHT / 2 };
+      const cx = CANVAS_WIDTH / 2;
+      const cy = CANVAS_HEIGHT / 2;
+      if (
+        next.canvas.pivot.x === cx &&
+        next.canvas.pivot.y === cy &&
+        next.canvas.cssPosition === 'center'
+      ) {
+        break;
+      }
+      next.canvas.pivot = { x: cx, y: cy };
       next.canvas.cssPosition = 'center';
       changed = true;
       break;
@@ -237,12 +278,18 @@ export function executeCommand(currentScene, command) {
       const group = getGroup(next, command.groupId);
       if (!group) break;
       if (command.visible !== undefined) {
-        group.visible = Boolean(command.visible);
-        changed = true;
+        const val = Boolean(command.visible);
+        if (val !== group.visible) {
+          group.visible = val;
+          changed = true;
+        }
       }
       if (command.opacity !== undefined) {
-        group.opacity = clamp(Number(command.opacity), 0, 1);
-        changed = true;
+        const val = clamp(Number(command.opacity), 0, 1);
+        if (val !== group.opacity) {
+          group.opacity = val;
+          changed = true;
+        }
       }
       break;
     }

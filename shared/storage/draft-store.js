@@ -84,3 +84,23 @@ export async function setPendingSampleUndo(entry) {
     console.warn('[Radia] Could not persist pendingSampleUndo:', err);
   }
 }
+
+export async function getStudioTabId() {
+  try {
+    const res = await chrome.storage.session.get(SESSION_STUDIO_TAB_KEY);
+    const id = res?.[SESSION_STUDIO_TAB_KEY];
+    return typeof id === 'number' ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setStudioTabId(tabId) {
+  try {
+    await chrome.storage.session.set({
+      [SESSION_STUDIO_TAB_KEY]: typeof tabId === 'number' ? tabId : null,
+    });
+  } catch (err) {
+    console.warn('[Radia] Could not persist studioTabId:', err);
+  }
+}

@@ -1,5 +1,5 @@
 /**
- * Radia Studio — Standalone Side Panel Controller (Milestone 1)
+ * Radia Studio — Side Panel Controller (Instant Header Producer + Studio Handoff)
  */
 
 import { LOTUS_PRESETS } from '../shared/engine/lotus.js';
@@ -12,6 +12,11 @@ import { renderSceneToCanvas } from '../shared/engine/renderer.js';
 import { createHistoryManager } from '../shared/engine/scene-graph.js';
 import { serializeSceneToCss, serializeSceneToSvg } from '../shared/engine/svg-exporter.js';
 
+const CLIENT_ID =
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `sidepanel_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
 const ROLE_LABELS = [
   { key: 'bg', label: 'Background' },
   { key: 'accent', label: 'Accent' },
@@ -23,12 +28,14 @@ const state = {
   scene: null,
   activeRole: 'accent',
   showHeadline: true,
+  studioOpen: false,
   currentWindowId: null,
   lastSampledTab: null,
   activeTabId: null,
   consumedUndoRevision: null,
   renderedSwatchesKey: '',
   history: createHistoryManager(50),
+  historyInFlight: false,
   copyTimer: null,
   lastCopyAnnouncement: '',
 };
@@ -50,6 +57,9 @@ const els = {
   btnCopyCss: document.getElementById('btn-copy-css'),
   copyStatus: document.getElementById('copy-status'),
   btnDownloadSvg: document.getElementById('btn-download-svg'),
+  btnOpenStudio: document.getElementById('btn-open-studio'),
+  studioBtnLabel: document.getElementById('studio-btn-label'),
+  studioOpenDot: document.getElementById('studio-open-dot'),
   presetList: document.getElementById('preset-list'),
   btnSwapBgAccent: document.getElementById('btn-swap-bg-accent'),
   rolesGrid: document.getElementById('roles-grid'),
@@ -286,6 +296,18 @@ function renderSwatches(palette) {
   }
 }
 
+function updateStudioButton() {
+  if (state.studioOpen) {
+    els.btnOpenStudio.setAttribute('data-studio-open', '');
+    els.studioBtnLabel.textContent = 'Focus Studio';
+    els.studioOpenDot.hidden = false;
+  } else {
+    els.btnOpenStudio.removeAttribute('data-studio-open');
+    els.studioBtnLabel.textContent = 'Edit in Studio';
+    els.studioOpenDot.hidden = true;
+  }
+}
+
 function renderAll({ animate = false } = {}) {
   if (!state.scene) return;
   const scene = state.scene;
@@ -295,6 +317,7 @@ function renderAll({ animate = false } = {}) {
   els.sourceBadge.textContent = formatSourceBadge(palette);
   els.lowSepBanner.hidden = !palette.source?.lowSeparation;
   updateTabSwitchBanner();
+  updateStudioButton();
 
   // Undo / Redo buttons
   els.btnUndo.disabled = !state.history.canUndo();
@@ -335,6 +358,7 @@ async function dispatchCommand(command, { animate = false } = {}) {
     const res = await chrome.runtime.sendMessage({
       type: 'DISPATCH_COMMAND',
       command,
+      clientId: CLIENT_ID,
     });
     if (!res) return;
     if (res.changed && res.previousScene) {
@@ -343,7 +367,9 @@ async function dispatchCommand(command, { animate = false } = {}) {
     if (res.scene) {
       state.scene = res.scene;
     }
-    showSaveError(res.ok ? null : { message: res.error, isQuotaError: res.isQuotaError });
+    showSaveError(
+      res.ok ? res.saveError || null : { message: res.error, isQuotaError: res.isQuotaError }
+    );
     renderAll({ animate });
   } catch (err) {
     console.error('[Radia] Dispatch command failed:', err);
@@ -351,17 +377,23 @@ async function dispatchCommand(command, { animate = false } = {}) {
 }
 
 async function handleUndo() {
+  if (state.historyInFlight) return;
   const candidate = state.history.peekUndo();
   if (!candidate) return;
+  const outgoing = state.scene;
+  state.historyInFlight = true;
   try {
     const res = await chrome.runtime.sendMessage({
       type: 'RESTORE_SNAPSHOT',
       scene: candidate,
+      clientId: CLIENT_ID,
     });
     if (res?.scene) {
-      state.history.undo(state.scene);
+      state.history.undo(outgoing);
       state.scene = res.scene;
-      showSaveError(res.ok ? null : { message: res.error, isQuotaError: res.isQuotaError });
+      showSaveError(
+        res.ok ? res.saveError || null : { message: res.error, isQuotaError: res.isQuotaError }
+      );
       renderAll();
       announce('Undid last change');
     } else if (res && !res.ok) {
@@ -369,21 +401,29 @@ async function handleUndo() {
     }
   } catch (err) {
     console.error('[Radia] Undo failed:', err);
+  } finally {
+    state.historyInFlight = false;
   }
 }
 
 async function handleRedo() {
+  if (state.historyInFlight) return;
   const candidate = state.history.peekRedo();
   if (!candidate) return;
+  const outgoing = state.scene;
+  state.historyInFlight = true;
   try {
     const res = await chrome.runtime.sendMessage({
       type: 'RESTORE_SNAPSHOT',
       scene: candidate,
+      clientId: CLIENT_ID,
     });
     if (res?.scene) {
-      state.history.redo(state.scene);
+      state.history.redo(outgoing);
       state.scene = res.scene;
-      showSaveError(res.ok ? null : { message: res.error, isQuotaError: res.isQuotaError });
+      showSaveError(
+        res.ok ? res.saveError || null : { message: res.error, isQuotaError: res.isQuotaError }
+      );
       renderAll();
       announce('Redid change');
     } else if (res && !res.ok) {
@@ -391,6 +431,21 @@ async function handleRedo() {
     }
   } catch (err) {
     console.error('[Radia] Redo failed:', err);
+  } finally {
+    state.historyInFlight = false;
+  }
+}
+
+async function handleOpenOrFocusStudio() {
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'OPEN_OR_FOCUS_STUDIO' });
+    if (res?.ok) {
+      state.studioOpen = Boolean(res.studioTabId);
+      updateStudioButton();
+      announce(res.focused ? 'Focused open Studio tab' : 'Opened Radia Studio');
+    }
+  } catch (err) {
+    console.error('[Radia] Open Studio failed:', err);
   }
 }
 
@@ -489,6 +544,7 @@ function bindEvents() {
 
   els.btnCopyCss.addEventListener('click', handleCopyCss);
   els.btnDownloadSvg.addEventListener('click', handleDownloadSvg);
+  els.btnOpenStudio.addEventListener('click', handleOpenOrFocusStudio);
 
   els.btnSwapBgAccent.addEventListener('click', () => {
     dispatchCommand({
@@ -537,26 +593,28 @@ function bindEvents() {
     if (!message || typeof message.type !== 'string') return;
 
     if (message.type === 'DRAFT_UPDATED') {
+      const isSelfOrigin = message.originClientId && message.originClientId === CLIENT_ID;
       if (message.scene) {
         maybeConsumePendingUndo(message.pendingSampleUndo, message.scene);
-        state.scene = message.scene;
+        if (!state.scene || message.scene.revision >= state.scene.revision) {
+          state.scene = message.scene;
+        }
       }
       if (message.sampledTab !== undefined) {
         state.lastSampledTab = message.sampledTab;
-        if (
-          message.sampledTab &&
-          (state.currentWindowId === null || message.sampledTab.windowId === state.currentWindowId)
-        ) {
-          state.activeTabId = message.sampledTab.tabId;
-        }
       }
       showSaveError(message.saveError || null);
-      renderAll({ animate: message.commandType === 'apply_palette' });
+      if (!isSelfOrigin) {
+        renderAll({ animate: message.commandType === 'apply_palette' });
+      }
     } else if (message.type === 'ACTIVE_TAB_CHANGED') {
       if (state.currentWindowId === null || message.windowId === state.currentWindowId) {
         state.activeTabId = message.tabId;
         updateTabSwitchBanner();
       }
+    } else if (message.type === 'STUDIO_STATUS_CHANGED') {
+      state.studioOpen = Boolean(message.studioOpen);
+      updateStudioButton();
     }
   });
 }
@@ -582,10 +640,11 @@ async function init() {
   await resolveCurrentTabContext();
 
   try {
-    const res = await chrome.runtime.sendMessage({ type: 'GET_STATE' });
+    const res = await chrome.runtime.sendMessage({ type: 'GET_STATE', surface: 'sidepanel' });
     if (res?.scene) {
       state.scene = res.scene;
       state.lastSampledTab = res.lastSampledTab ?? null;
+      state.studioOpen = Boolean(res.studioOpen);
       maybeConsumePendingUndo(res.pendingSampleUndo, res.scene);
       showSaveError(res.saveError || null);
       renderAll({ animate: true });

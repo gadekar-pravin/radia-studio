@@ -346,6 +346,37 @@
   background-color: var(--surface-hover);
 }
 
+.btn-studio {
+  width: 100%;
+  background-color: transparent;
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.btn-studio:hover {
+  background-color: var(--surface-hover);
+  border-color: rgba(96, 165, 250, 0.5);
+}
+
+.btn-studio[data-studio-open] {
+  background-color: rgba(59, 130, 246, 0.14);
+  border-color: rgba(96, 165, 250, 0.55);
+  color: #DBEAFE;
+}
+
+.studio-open-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--status-success);
+  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.25);
+  flex-shrink: 0;
+}
+
+.studio-open-dot[hidden] {
+  display: none;
+}
+
 .btn-icon {
   width: 15px;
   height: 15px;
