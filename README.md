@@ -4,6 +4,12 @@
 
 Radia Studio is a zero-build, Manifest V3 Chrome Extension (Chrome 116+) for designers and frontend developers. Click the toolbar icon on any website to sample its live DOM colors into semantic palette roles, preview a headline-ready `1600×500` geometric Lotus Ring header right beside the page in the Chrome Side Panel, refine symmetry and mirrored freehand ink in the Full-Page Studio, and export clean SVG or copy-ready responsive CSS in seconds.
 
+## Demo
+
+https://github.com/user-attachments/assets/c1e5a616-aa2a-4716-9fb4-846441b5253c
+
+A 54-second walkthrough: sampling stripe.com, swapping background and accent, drawing mirrored strokes in the Full-Page Studio, and pasting the copied CSS into the preview page at wide and narrow sizes. Recorded with [demo-video](https://github.com/gadekar-pravin/demo-video).
+
 ---
 
 ## Key Features
