@@ -31,7 +31,7 @@ export const LOTUS_PRESETS = [
     id: 'corner-bloom',
     name: 'Corner Bloom',
     description: 'Architectural bottom-right radial sweep for bold headers',
-    pivot: { x: 1340, y: 410 },
+    pivot: { x: 1320, y: 420 },
     cssPosition: 'right bottom',
     motif: {
       symmetry: 16,

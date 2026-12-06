@@ -221,7 +221,7 @@ export function buildPaletteFromCandidates(candidates = [], meta = {}) {
   if (entries.length === 0) {
     return createFallbackPalette({
       hostname,
-      status: 'limited',
+      status: 'fallback',
       lowSeparation: true,
       sampledAt,
     });

@@ -4,7 +4,7 @@
  */
 
 import { LOTUS_PRESETS } from './lotus.js';
-import { normalizeHex } from './palette-roles.js';
+import { contrastRatio, normalizeHex } from './palette-roles.js';
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
@@ -13,6 +13,12 @@ import {
 } from './scene-graph.js';
 
 const VALID_ROLES = new Set(['bg', 'accent', 'secondary', 'ink']);
+
+function hasLowRoleSeparation(roles) {
+  const accentC = contrastRatio(roles.bg, roles.accent);
+  const inkC = contrastRatio(roles.bg, roles.ink);
+  return Math.max(accentC, inkC) < 2.2;
+}
 
 function clamp(n, min, max) {
   return Math.max(min, Math.min(max, n));
@@ -70,6 +76,7 @@ export function executeCommand(currentScene, command) {
       const tmp = next.palette.roles[roleA];
       next.palette.roles[roleA] = next.palette.roles[roleB];
       next.palette.roles[roleB] = tmp;
+      next.palette.source.lowSeparation = hasLowRoleSeparation(next.palette.roles);
       changed = true;
       break;
     }
@@ -80,6 +87,7 @@ export function executeCommand(currentScene, command) {
       if (!VALID_ROLES.has(role) || !hex) break;
       if (next.palette.roles[role] !== hex) {
         next.palette.roles[role] = hex;
+        next.palette.source.lowSeparation = hasLowRoleSeparation(next.palette.roles);
         changed = true;
       }
       break;

@@ -183,6 +183,12 @@ export function createHistoryManager(maxSteps = DEFAULT_HISTORY_LIMIT) {
     canRedo() {
       return future.length > 0;
     },
+    peekUndo() {
+      return past.length > 0 ? cloneScene(past[past.length - 1]) : null;
+    },
+    peekRedo() {
+      return future.length > 0 ? cloneScene(future[future.length - 1]) : null;
+    },
     undo(currentScene) {
       if (past.length === 0) return null;
       const previous = past.pop();

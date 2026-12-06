@@ -23,8 +23,11 @@ const state = {
   scene: null,
   activeRole: 'accent',
   showHeadline: true,
-  lastSampledTabId: null,
+  currentWindowId: null,
+  lastSampledTab: null,
   activeTabId: null,
+  consumedUndoRevision: null,
+  renderedSwatchesKey: '',
   history: createHistoryManager(50),
   copyTimer: null,
   lastCopyAnnouncement: '',
@@ -56,6 +59,11 @@ const els = {
   liveStatus: document.getElementById('live-status'),
 };
 
+// Persistent DOM references for static control groups so keyboard focus is never dropped on render
+const presetButtons = new Map();
+const roleControls = new Map();
+const swatchButtons = new Map();
+
 function announce(text) {
   els.liveStatus.textContent = '';
   requestAnimationFrame(() => {
@@ -84,26 +92,48 @@ function triggerRevealAnimation() {
 function formatSourceBadge(palette) {
   const src = palette?.source || {};
   const host = src.hostname;
-  if (src.status === 'restricted') {
-    return host ? `Starter palette · ${host}` : 'Starter palette · restricted page';
+  switch (src.status) {
+    case 'restricted':
+      return host
+        ? `Starter palette · ${host} (restricted)`
+        : 'Starter palette · restricted page';
+    case 'fallback':
+      return host
+        ? `Starter palette · ${host} (no DOM colors found)`
+        : 'Starter palette · no DOM colors found';
+    case 'limited':
+      return host ? `Page colors · ${host} (limited)` : 'Page colors (limited)';
+    case 'sampled':
+      return host ? `Page colors · ${host}` : 'Page colors';
+    default:
+      return host ? `Starter palette · ${host}` : 'Starter palette';
   }
-  if (src.status === 'limited') {
-    return host ? `Page colors · ${host} (limited DOM styles)` : 'Starter palette';
+}
+
+function maybeConsumePendingUndo(pending, currentScene) {
+  if (
+    !pending ||
+    !pending.previousScene ||
+    !currentScene ||
+    pending.targetRevision !== currentScene.revision
+  ) {
+    return;
   }
-  if (src.status === 'sampled' && host) {
-    return `Page colors · ${host}`;
-  }
-  return host ? `Starter palette · ${host}` : 'Starter palette';
+  if (state.consumedUndoRevision === pending.targetRevision) return;
+  state.history.push(pending.previousScene);
+  state.consumedUndoRevision = pending.targetRevision;
 }
 
 function updateTabSwitchBanner() {
   const src = state.scene?.palette?.source;
-  const isSampledPage = src?.status === 'sampled' || src?.status === 'limited';
+  const isTabDerived =
+    src?.status === 'sampled' || src?.status === 'limited' || src?.status === 'fallback';
+  const sampledTabId = state.lastSampledTab?.tabId ?? null;
   const switchedAway =
-    isSampledPage &&
-    state.lastSampledTabId !== null &&
+    isTabDerived &&
+    sampledTabId !== null &&
     state.activeTabId !== null &&
-    state.activeTabId !== state.lastSampledTabId;
+    state.activeTabId !== sampledTabId;
 
   if (switchedAway && src?.hostname) {
     els.tabSwitchBanner.hidden = false;
@@ -111,6 +141,148 @@ function updateTabSwitchBanner() {
   } else {
     els.tabSwitchBanner.hidden = true;
     els.tabSwitchText.textContent = '';
+  }
+}
+
+/**
+ * Builds static preset, role, and starter-palette buttons once so re-renders mutate
+ * attributes in place without destroying focused DOM elements.
+ */
+function buildStaticControls() {
+  // Layout Presets
+  els.presetList.innerHTML = '';
+  for (const preset of LOTUS_PRESETS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'preset-pill';
+    btn.textContent = preset.name;
+    btn.dataset.presetId = preset.id;
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('click', () => {
+      dispatchCommand({ type: 'apply_preset', presetId: preset.id }, { animate: true });
+    });
+    els.presetList.appendChild(btn);
+    presetButtons.set(preset.id, btn);
+  }
+
+  // Semantic Roles
+  els.rolesGrid.innerHTML = '';
+  for (const { key, label } of ROLE_LABELS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'role-chip';
+    btn.dataset.role = key;
+    btn.setAttribute('aria-pressed', 'false');
+
+    const dot = document.createElement('span');
+    dot.className = 'role-dot';
+    const meta = document.createElement('span');
+    meta.className = 'role-meta';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'role-name';
+    nameEl.textContent = label;
+    const hexEl = document.createElement('span');
+    hexEl.className = 'role-hex';
+
+    meta.append(nameEl, hexEl);
+    btn.append(dot, meta);
+    btn.addEventListener('click', () => {
+      state.activeRole = key;
+      renderAll();
+    });
+    els.rolesGrid.appendChild(btn);
+    roleControls.set(key, { btn, dot, hexEl });
+  }
+
+  // Curated Starter Palettes
+  els.startersList.innerHTML = '';
+  for (const starter of STARTER_PALETTES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'starter-btn';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'starter-name';
+    nameEl.textContent = starter.name;
+    const dotsWrap = document.createElement('span');
+    dotsWrap.className = 'starter-dots';
+    dotsWrap.setAttribute('aria-hidden', 'true');
+    for (const c of starter.swatches) {
+      const dot = document.createElement('span');
+      dot.className = 'starter-dot';
+      dot.style.backgroundColor = c;
+      dotsWrap.appendChild(dot);
+    }
+    btn.append(nameEl, dotsWrap);
+    btn.addEventListener('click', () => {
+      const nextPalette = createFallbackPalette({
+        hostname: starter.name,
+        status: 'starter',
+        presetId: starter.id,
+        lowSeparation: false,
+      });
+      dispatchCommand({ type: 'apply_palette', palette: nextPalette }, { animate: true });
+    });
+    els.startersList.appendChild(btn);
+  }
+}
+
+function renderSwatches(palette) {
+  const count = palette.swatches.length;
+  const isRealSample =
+    palette.source?.status === 'sampled' || palette.source?.status === 'limited';
+  els.swatchesCaption.textContent = isRealSample
+    ? `Sampled swatches (${count})`
+    : `Starter swatches (${count})`;
+
+  const swatchesKey = palette.swatches.join(',');
+  const currentRoleHex = palette.roles[state.activeRole];
+
+  if (swatchesKey !== state.renderedSwatchesKey) {
+    const focusedSwatch =
+      document.activeElement instanceof HTMLElement &&
+      els.swatchesList.contains(document.activeElement)
+        ? document.activeElement.dataset.swatch || null
+        : null;
+
+    els.swatchesList.innerHTML = '';
+    swatchButtons.clear();
+
+    for (const hex of palette.swatches) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'swatch-btn';
+      btn.dataset.swatch = hex;
+
+      const chip = document.createElement('span');
+      chip.className = 'swatch-chip';
+      chip.style.backgroundColor = hex;
+      const hexSpan = document.createElement('span');
+      hexSpan.className = 'swatch-hex';
+      hexSpan.textContent = hex;
+
+      btn.append(chip, hexSpan);
+      btn.addEventListener('click', () => {
+        dispatchCommand({
+          type: 'set_palette_role',
+          role: state.activeRole,
+          color: hex,
+        });
+      });
+
+      els.swatchesList.appendChild(btn);
+      swatchButtons.set(hex, btn);
+    }
+
+    state.renderedSwatchesKey = swatchesKey;
+    if (focusedSwatch && swatchButtons.has(focusedSwatch)) {
+      swatchButtons.get(focusedSwatch).focus({ preventScroll: true });
+    }
+  }
+
+  // Update active highlight & accessible label in place without replacing nodes
+  for (const [hex, btn] of swatchButtons.entries()) {
+    btn.classList.toggle('is-active-role-color', hex === currentRoleHex);
+    btn.setAttribute('aria-label', `Assign ${hex} to ${state.activeRole}`);
   }
 }
 
@@ -141,100 +313,21 @@ function renderAll({ animate = false } = {}) {
   els.headlineOverlay.classList.toggle('is-hidden', !state.showHeadline);
   els.btnToggleHeadline.setAttribute('aria-pressed', String(state.showHeadline));
 
-  // Layout presets
-  els.presetList.innerHTML = '';
-  for (const preset of LOTUS_PRESETS) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'preset-pill';
-    btn.textContent = preset.name;
-    btn.setAttribute('aria-pressed', String(scene.presetId === preset.id));
-    btn.addEventListener('click', () => {
-      dispatchCommand({ type: 'apply_preset', presetId: preset.id }, { animate: true });
-    });
-    els.presetList.appendChild(btn);
+  // Update layout preset buttons in place
+  for (const [presetId, btn] of presetButtons.entries()) {
+    btn.setAttribute('aria-pressed', String(scene.presetId === presetId));
   }
 
-  // Semantic Role Chips
-  els.rolesGrid.innerHTML = '';
-  for (const { key, label } of ROLE_LABELS) {
+  // Update semantic role chips in place
+  for (const [key, { btn, dot, hexEl }] of roleControls.entries()) {
     const hex = palette.roles[key];
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'role-chip';
     btn.setAttribute('aria-pressed', String(state.activeRole === key));
-    btn.innerHTML = `
-      <span class="role-dot" style="background-color: ${hex};"></span>
-      <span class="role-meta">
-        <span class="role-name">${label}</span>
-        <span class="role-hex">${hex}</span>
-      </span>
-    `;
-    btn.addEventListener('click', () => {
-      state.activeRole = key;
-      renderAll();
-    });
-    els.rolesGrid.appendChild(btn);
+    dot.style.backgroundColor = hex;
+    hexEl.textContent = hex;
   }
 
-  // Sampled Swatches (honest count: 1–6)
-  const count = palette.swatches.length;
-  els.swatchesCaption.textContent =
-    palette.source?.status === 'sampled' || palette.source?.status === 'limited'
-      ? `Sampled swatches (${count})`
-      : `Palette swatches (${count})`;
-
-  els.swatchesList.innerHTML = '';
-  const currentRoleHex = palette.roles[state.activeRole];
-  for (const hex of palette.swatches) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'swatch-btn';
-    if (hex === currentRoleHex) {
-      btn.classList.add('is-active-role-color');
-    }
-    btn.setAttribute('aria-label', `Assign ${hex} to ${state.activeRole}`);
-    btn.innerHTML = `
-      <span class="swatch-chip" style="background-color: ${hex};"></span>
-      <span class="swatch-hex">${hex}</span>
-    `;
-    btn.addEventListener('click', () => {
-      dispatchCommand({
-        type: 'set_palette_role',
-        role: state.activeRole,
-        color: hex,
-      });
-    });
-    els.swatchesList.appendChild(btn);
-  }
-
-  // Curated Starter Palettes
-  els.startersList.innerHTML = '';
-  for (const starter of STARTER_PALETTES) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'starter-btn';
-    const dotsHtml = starter.swatches
-      .map((c) => `<span class="starter-dot" style="background-color: ${c};"></span>`)
-      .join('');
-    btn.innerHTML = `
-      <span class="starter-name">${starter.name}</span>
-      <span class="starter-dots" aria-hidden="true">${dotsHtml}</span>
-    `;
-    btn.addEventListener('click', () => {
-      const nextPalette = createFallbackPalette({
-        hostname: starter.name,
-        status: 'starter',
-        presetId: starter.id,
-        lowSeparation: false,
-      });
-      dispatchCommand(
-        { type: 'apply_palette', palette: nextPalette },
-        { animate: true }
-      );
-    });
-    els.startersList.appendChild(btn);
-  }
+  // Update swatches (in-place when unchanged)
+  renderSwatches(palette);
 }
 
 async function dispatchCommand(command, { animate = false } = {}) {
@@ -258,18 +351,21 @@ async function dispatchCommand(command, { animate = false } = {}) {
 }
 
 async function handleUndo() {
-  const prev = state.history.undo(state.scene);
-  if (!prev) return;
+  const candidate = state.history.peekUndo();
+  if (!candidate) return;
   try {
     const res = await chrome.runtime.sendMessage({
       type: 'RESTORE_SNAPSHOT',
-      scene: prev,
+      scene: candidate,
     });
     if (res?.scene) {
+      state.history.undo(state.scene);
       state.scene = res.scene;
       showSaveError(res.ok ? null : { message: res.error, isQuotaError: res.isQuotaError });
       renderAll();
       announce('Undid last change');
+    } else if (res && !res.ok) {
+      showSaveError({ message: res.error, isQuotaError: res.isQuotaError });
     }
   } catch (err) {
     console.error('[Radia] Undo failed:', err);
@@ -277,18 +373,21 @@ async function handleUndo() {
 }
 
 async function handleRedo() {
-  const next = state.history.redo(state.scene);
-  if (!next) return;
+  const candidate = state.history.peekRedo();
+  if (!candidate) return;
   try {
     const res = await chrome.runtime.sendMessage({
       type: 'RESTORE_SNAPSHOT',
-      scene: next,
+      scene: candidate,
     });
     if (res?.scene) {
+      state.history.redo(state.scene);
       state.scene = res.scene;
       showSaveError(res.ok ? null : { message: res.error, isQuotaError: res.isQuotaError });
       renderAll();
       announce('Redid change');
+    } else if (res && !res.ok) {
+      showSaveError({ message: res.error, isQuotaError: res.isQuotaError });
     }
   } catch (err) {
     console.error('[Radia] Redo failed:', err);
@@ -321,7 +420,7 @@ function reportCopyResult(ok) {
 
   let message = ok ? 'Copied CSS' : 'Copy failed';
   if (message === state.lastCopyAnnouncement) {
-    message += '\u00A0'; // ensure repeat announcements in VoiceOver
+    message += '\u00A0';
   }
   state.lastCopyAnnouncement = message;
 
@@ -437,32 +536,58 @@ function bindEvents() {
   chrome.runtime.onMessage.addListener((message) => {
     if (!message || typeof message.type !== 'string') return;
 
-    if (message.type === 'DRAFT_UPDATED' && message.scene) {
-      if (message.undoable && message.previousScene) {
-        state.history.push(message.previousScene);
+    if (message.type === 'DRAFT_UPDATED') {
+      if (message.scene) {
+        maybeConsumePendingUndo(message.pendingSampleUndo, message.scene);
+        state.scene = message.scene;
       }
-      state.scene = message.scene;
-      if (message.sampledTabId !== undefined) {
-        state.lastSampledTabId = message.sampledTabId;
-        state.activeTabId = message.sampledTabId;
+      if (message.sampledTab !== undefined) {
+        state.lastSampledTab = message.sampledTab;
+        if (
+          message.sampledTab &&
+          (state.currentWindowId === null || message.sampledTab.windowId === state.currentWindowId)
+        ) {
+          state.activeTabId = message.sampledTab.tabId;
+        }
       }
       showSaveError(message.saveError || null);
       renderAll({ animate: message.commandType === 'apply_palette' });
     } else if (message.type === 'ACTIVE_TAB_CHANGED') {
-      state.activeTabId = message.tabId;
-      updateTabSwitchBanner();
+      if (state.currentWindowId === null || message.windowId === state.currentWindowId) {
+        state.activeTabId = message.tabId;
+        updateTabSwitchBanner();
+      }
     }
   });
 }
 
+async function resolveCurrentTabContext() {
+  try {
+    const currentWin = await chrome.windows.getCurrent();
+    state.currentWindowId = currentWin?.id ?? null;
+  } catch {
+    state.currentWindowId = null;
+  }
+  try {
+    const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    state.activeTabId = activeTab?.id ?? null;
+  } catch {
+    state.activeTabId = null;
+  }
+}
+
 async function init() {
+  buildStaticControls();
   bindEvents();
+  await resolveCurrentTabContext();
+
   try {
     const res = await chrome.runtime.sendMessage({ type: 'GET_STATE' });
     if (res?.scene) {
       state.scene = res.scene;
-      state.lastSampledTabId = res.lastSampledTabId ?? null;
-      state.activeTabId = state.lastSampledTabId;
+      state.lastSampledTab = res.lastSampledTab ?? null;
+      maybeConsumePendingUndo(res.pendingSampleUndo, res.scene);
+      showSaveError(res.saveError || null);
       renderAll({ animate: true });
     }
   } catch (err) {

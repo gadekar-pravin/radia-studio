@@ -3,9 +3,10 @@
  *
  * Responsibilities:
  * - Explicit chrome.action.onClicked -> chrome.sidePanel.open() + activeTab DOM color sampling
- * - Serialized single-draft writer backed by chrome.storage.local
- * - Non-destructive resampling (first sample creates composition; subsequent samples recolor)
- * - Active tab change notifications without requiring the `tabs` permission
+ * - Self-contained CSS Color 4 DOM sampler (rgb, oklch, lab, lch, display-p3, gradients, default backdrop)
+ * - Serialized single-draft writer with read/write failure protection
+ * - Non-destructive resampling with session-persisted undo entry (race-safe across panel open)
+ * - Window-scoped active tab change notifications without requiring the `tabs` permission
  */
 
 import { executeCommand } from '../shared/engine/commands.js';
@@ -15,15 +16,21 @@ import {
 } from '../shared/engine/palette-roles.js';
 import { createDefaultScene, validateScene } from '../shared/engine/scene-graph.js';
 import {
-  getLastSampledTabId,
+  getLastSampledTab,
+  getPendingSampleUndo,
   loadDraft,
   saveDraft,
-  setLastSampledTabId,
+  setLastSampledTab,
+  setPendingSampleUndo,
 } from '../shared/storage/draft-store.js';
 
-// In-flight serializer for draft mutations during a service worker wake-up.
-// Authoritative state always lives in chrome.storage.local, never in SW globals.
+// In-flight mutex for serialized draft writes during a service worker wake-up.
 let draftWriteTail = Promise.resolve();
+
+// Held ONLY while a chrome.storage.local write is failing so subsequent edits do not
+// silently discard unsaved changes by reloading an older stored snapshot.
+let unsavedDraft = null;
+let lastSaveError = null;
 
 async function enqueueDraftOp(fn) {
   const prev = draftWriteTail;
@@ -39,6 +46,28 @@ async function enqueueDraftOp(fn) {
   }
 }
 
+async function readAuthoritativeDraft() {
+  if (unsavedDraft) {
+    return { ok: true, scene: unsavedDraft };
+  }
+  return loadDraft();
+}
+
+async function persistDraft(nextScene) {
+  const saved = await saveDraft(nextScene);
+  if (saved.ok) {
+    unsavedDraft = null;
+    lastSaveError = null;
+  } else {
+    unsavedDraft = saved.scene;
+    lastSaveError = {
+      message: saved.error,
+      isQuotaError: Boolean(saved.isQuotaError),
+    };
+  }
+  return saved;
+}
+
 async function broadcastMessage(payload) {
   try {
     await chrome.runtime.sendMessage(payload);
@@ -49,7 +78,7 @@ async function broadcastMessage(payload) {
 
 function classifyTabUrl(url) {
   if (!url || typeof url !== 'string') {
-    return { scriptable: false, hostname: 'Restricted page' };
+    return { scriptable: false, hostname: '' };
   }
   try {
     const parsed = new URL(url);
@@ -69,7 +98,7 @@ function classifyTabUrl(url) {
     }
     return { scriptable: true, hostname: host.replace(/^www\./, '') };
   } catch {
-    return { scriptable: false, hostname: 'Restricted page' };
+    return { scriptable: false, hostname: '' };
   }
 }
 
@@ -82,56 +111,82 @@ function samplePageColors() {
   const vw = Math.max(window.innerWidth || 1280, 320);
   const vh = Math.max(window.innerHeight || 800, 320);
 
+  // Tiny 1x1 canvas fallback resolves ALL browser-supported CSS Color 4 spaces:
+  // oklch(), oklab(), lab(), lch(), color(display-p3 ...), color-mix(), hsl(), etc.
+  let probeCtx = null;
+  try {
+    const probeCanvas = document.createElement('canvas');
+    probeCanvas.width = 1;
+    probeCanvas.height = 1;
+    probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
+  } catch {
+    probeCtx = null;
+  }
+
+  const colorCache = new Map();
+
+  function toHex(r, g, b) {
+    return (
+      '#' +
+      [r, g, b]
+        .map((n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0'))
+        .join('')
+        .toUpperCase()
+    );
+  }
+
   function parseCssColor(raw) {
     if (!raw || raw === 'transparent' || raw === 'none') return null;
     const str = String(raw).trim();
+    if (!str || str === 'rgba(0, 0, 0, 0)') return null;
+    if (colorCache.has(str)) return colorCache.get(str);
 
-    // Standard rgb(...) / rgba(...)
+    let parsed = null;
+
+    // Fast path for standard rgb(...) / rgba(...)
     const rgbMatch = str.match(
       /^rgba?\(\s*([\d.]+%?)[,\s]+([\d.]+%?)[,\s]+([\d.]+%?)(?:[,/\s]+([\d.]+%?))?\s*\)$/i
     );
     if (rgbMatch) {
       const toByte = (v) =>
         v.endsWith('%') ? Math.round((parseFloat(v) / 100) * 255) : Math.round(parseFloat(v));
-      const r = Math.max(0, Math.min(255, toByte(rgbMatch[1])));
-      const g = Math.max(0, Math.min(255, toByte(rgbMatch[2])));
-      const b = Math.max(0, Math.min(255, toByte(rgbMatch[3])));
+      const r = toByte(rgbMatch[1]);
+      const g = toByte(rgbMatch[2]);
+      const b = toByte(rgbMatch[3]);
       let a = 1;
       if (rgbMatch[4] !== undefined) {
         a = rgbMatch[4].endsWith('%') ? parseFloat(rgbMatch[4]) / 100 : parseFloat(rgbMatch[4]);
       }
-      if (!Number.isFinite(a) || a < 0.18) return null;
-      const hex =
-        '#' +
-        [r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('').toUpperCase();
-      return { hex, a };
-    }
-
-    // Modern color(srgb r g b / a)
-    const srgbMatch = str.match(
-      /^color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/i
-    );
-    if (srgbMatch) {
-      const r = Math.max(0, Math.min(255, Math.round(parseFloat(srgbMatch[1]) * 255)));
-      const g = Math.max(0, Math.min(255, Math.round(parseFloat(srgbMatch[2]) * 255)));
-      const b = Math.max(0, Math.min(255, Math.round(parseFloat(srgbMatch[3]) * 255)));
-      let a = 1;
-      if (srgbMatch[4] !== undefined) {
-        a = srgbMatch[4].endsWith('%') ? parseFloat(srgbMatch[4]) / 100 : parseFloat(srgbMatch[4]);
+      if (Number.isFinite(a) && a >= 0.18) {
+        parsed = { hex: toHex(r, g, b), a };
       }
-      if (!Number.isFinite(a) || a < 0.18) return null;
-      const hex =
-        '#' +
-        [r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('').toUpperCase();
-      return { hex, a };
+    } else if (probeCtx) {
+      // Browser-native CSS Color 4 resolution (oklch, oklab, lab, lch, display-p3, srgb, hsl, etc.)
+      try {
+        probeCtx.clearRect(0, 0, 1, 1);
+        probeCtx.fillStyle = 'rgba(0, 0, 0, 0)';
+        probeCtx.fillStyle = str;
+        probeCtx.fillRect(0, 0, 1, 1);
+        const data = probeCtx.getImageData(0, 0, 1, 1).data;
+        const a = data[3] / 255;
+        if (a >= 0.18) {
+          parsed = { hex: toHex(data[0], data[1], data[2]), a };
+        }
+      } catch {
+        parsed = null;
+      }
     }
 
-    return null;
+    colorCache.set(str, parsed);
+    return parsed;
   }
 
   function extractGradientColors(bgImage) {
     if (!bgImage || !bgImage.includes('gradient(')) return [];
-    const matches = bgImage.match(/rgba?\([^)]+\)|color\(srgb[^)]+\)/gi) || [];
+    const matches =
+      bgImage.match(
+        /(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\([^)]+\)/gi
+      ) || [];
     const results = [];
     for (let i = 0; i < Math.min(matches.length, 3); i++) {
       const parsed = parseCssColor(matches[i]);
@@ -156,13 +211,30 @@ function samplePageColors() {
   }
 
   // Always check documentElement and body first for page backdrop
+  let rootBgFound = false;
   for (const rootEl of [document.documentElement, document.body]) {
     if (!rootEl) continue;
     const cs = getComputedStyle(rootEl);
     const bg = parseCssColor(cs.backgroundColor);
-    if (bg) addCandidate(bg, 120, 0, 0);
+    if (bg) {
+      addCandidate(bg, 120, 0, 0);
+      rootBgFound = true;
+    }
     const fg = parseCssColor(cs.color);
     if (fg) addCandidate(fg, 0, 0, 25);
+  }
+
+  // If neither <html> nor <body> sets an opaque background, sample the browser's actual canvas color
+  if (!rootBgFound) {
+    const rootScheme = document.documentElement
+      ? (getComputedStyle(document.documentElement).colorScheme || '').toLowerCase()
+      : '';
+    const prefersDark =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const isDarkCanvas =
+      rootScheme === 'dark' || (rootScheme.includes('dark') && prefersDark);
+    addCandidate({ hex: isDarkCanvas ? '#121212' : '#FFFFFF', a: 1 }, 120, 0, 0);
   }
 
   // Gather prioritized visible elements bounded to MAX_NODES
@@ -205,7 +277,6 @@ function samplePageColors() {
   for (const el of nodes) {
     const rect = el.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) continue;
-    // Focus on viewport and near-above-the-fold region
     if (rect.bottom < -100 || rect.top > vh * 2.2) continue;
 
     const cs = getComputedStyle(el);
@@ -306,7 +377,7 @@ async function sampleTabToPalette(tab) {
     if (!payload || !Array.isArray(payload.candidates) || payload.candidates.length === 0) {
       return createFallbackPalette({
         hostname: payload?.hostname || hostname,
-        status: 'limited',
+        status: 'fallback',
         lowSeparation: true,
         sampledAt: Date.now(),
       });
@@ -329,36 +400,53 @@ async function handleToolbarSample(tab) {
   const palette = await sampleTabToPalette(tab);
 
   await enqueueDraftOp(async () => {
-    const existing = await loadDraft();
-    let previousScene = null;
+    const loaded = await readAuthoritativeDraft();
+    if (!loaded.ok) {
+      await broadcastMessage({
+        type: 'DRAFT_UPDATED',
+        scene: null,
+        saveError: { message: `Storage read failed: ${loaded.error}`, isQuotaError: false },
+      });
+      return;
+    }
+
+    const existing = loaded.scene;
     let nextScene;
-    let undoable = false;
+    let pendingSampleUndo = null;
 
     if (!existing) {
-      // First sample initializes the default Quiet Left Hero composition
+      // First real sample creates the initial composition (not undoable to an unchosen starter)
       nextScene = createDefaultScene(palette);
     } else {
       // Subsequent samples recolor existing composition non-destructively (one undoable action)
-      previousScene = existing;
       const result = executeCommand(existing, {
         type: 'apply_palette',
         palette,
       });
       nextScene = result.scene;
-      undoable = result.changed;
+      if (result.changed) {
+        pendingSampleUndo = {
+          targetRevision: nextScene.revision,
+          previousScene: existing,
+        };
+      }
     }
 
-    const saved = await saveDraft(nextScene);
-    await setLastSampledTabId(tab?.id ?? null);
+    const saved = await persistDraft(nextScene);
+    const sampledTab = {
+      tabId: tab?.id ?? null,
+      windowId: tab?.windowId ?? null,
+    };
+    await setLastSampledTab(sampledTab);
+    await setPendingSampleUndo(pendingSampleUndo);
 
     await broadcastMessage({
       type: 'DRAFT_UPDATED',
       scene: saved.scene,
-      previousScene,
       commandType: 'apply_palette',
-      undoable,
-      sampledTabId: tab?.id ?? null,
-      saveError: saved.ok ? null : { message: saved.error, isQuotaError: saved.isQuotaError },
+      pendingSampleUndo,
+      sampledTab,
+      saveError: lastSaveError,
     });
   });
 }
@@ -375,11 +463,12 @@ chrome.action.onClicked.addListener(async (tab) => {
   await handleToolbarSample(tab);
 });
 
-// Notify open panel on tab switches without needing the `tabs` permission
-chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+// Notify open panel on tab switches scoped by windowId (no `tabs` permission required)
+chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
   await broadcastMessage({
     type: 'ACTIVE_TAB_CHANGED',
     tabId,
+    windowId,
   });
 });
 
@@ -391,13 +480,32 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     try {
       if (message.type === 'GET_STATE') {
         const result = await enqueueDraftOp(async () => {
-          let scene = await loadDraft();
-          if (!scene) {
-            scene = createDefaultScene(createFallbackPalette({ status: 'starter' }));
-            await saveDraft(scene);
+          const loaded = await readAuthoritativeDraft();
+          const lastSampledTab = await getLastSampledTab();
+          const pendingSampleUndo = await getPendingSampleUndo();
+
+          if (!loaded.ok) {
+            return {
+              ok: false,
+              scene: createDefaultScene(createFallbackPalette({ status: 'starter' })),
+              lastSampledTab,
+              pendingSampleUndo: null,
+              saveError: { message: `Storage read failed: ${loaded.error}`, isQuotaError: false },
+            };
           }
-          const lastSampledTabId = await getLastSampledTabId();
-          return { ok: true, scene, lastSampledTabId };
+
+          // Do NOT persist an unchosen bootstrap starter to chrome.storage.local so the
+          // user's first toolbar sample is never mistaken for a subsequent recolor.
+          const scene =
+            loaded.scene || createDefaultScene(createFallbackPalette({ status: 'starter' }));
+
+          return {
+            ok: true,
+            scene,
+            lastSampledTab,
+            pendingSampleUndo,
+            saveError: lastSaveError,
+          };
         });
         sendResponse(result);
         return;
@@ -405,16 +513,36 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
       if (message.type === 'DISPATCH_COMMAND') {
         const result = await enqueueDraftOp(async () => {
-          let current = await loadDraft();
-          if (!current) {
-            current = createDefaultScene(createFallbackPalette({ status: 'starter' }));
+          const loaded = await readAuthoritativeDraft();
+          if (!loaded.ok) {
+            return {
+              ok: false,
+              scene: null,
+              changed: false,
+              error: `Storage read failed: ${loaded.error}`,
+              isQuotaError: false,
+            };
           }
+
+          const current =
+            loaded.scene || createDefaultScene(createFallbackPalette({ status: 'starter' }));
           const { scene: nextScene, changed } = executeCommand(current, message.command);
           if (!changed) {
-            return { ok: true, scene: current, changed: false };
+            return { ok: true, scene: current, changed: false, saveError: lastSaveError };
           }
-          const saved = await saveDraft(nextScene);
-          const payload = {
+
+          const saved = await persistDraft(nextScene);
+          await setPendingSampleUndo(null);
+
+          await broadcastMessage({
+            type: 'DRAFT_UPDATED',
+            scene: saved.scene,
+            commandType: message.command?.type || 'command',
+            pendingSampleUndo: null,
+            saveError: lastSaveError,
+          });
+
+          return {
             ok: saved.ok,
             scene: saved.scene,
             previousScene: current,
@@ -422,14 +550,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             error: saved.ok ? null : saved.error,
             isQuotaError: Boolean(saved.isQuotaError),
           };
-          await broadcastMessage({
-            type: 'DRAFT_UPDATED',
-            scene: saved.scene,
-            commandType: message.command?.type || 'command',
-            undoable: false,
-            saveError: saved.ok ? null : { message: saved.error, isQuotaError: saved.isQuotaError },
-          });
-          return payload;
         });
         sendResponse(result);
         return;
@@ -437,20 +557,32 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
       if (message.type === 'RESTORE_SNAPSHOT') {
         const result = await enqueueDraftOp(async () => {
+          const loaded = await readAuthoritativeDraft();
+          if (!loaded.ok) {
+            return {
+              ok: false,
+              scene: null,
+              error: `Storage read failed: ${loaded.error}`,
+              isQuotaError: false,
+            };
+          }
+
           const validated = validateScene(message.scene);
-          const current = await loadDraft();
           validated.revision = Math.max(
             Number(validated.revision || 1),
-            Number(current?.revision || 0) + 1
+            Number(loaded.scene?.revision || 0) + 1
           );
-          const saved = await saveDraft(validated);
+          const saved = await persistDraft(validated);
+          await setPendingSampleUndo(null);
+
           await broadcastMessage({
             type: 'DRAFT_UPDATED',
             scene: saved.scene,
             commandType: 'restore_snapshot',
-            undoable: false,
-            saveError: saved.ok ? null : { message: saved.error, isQuotaError: saved.isQuotaError },
+            pendingSampleUndo: null,
+            saveError: lastSaveError,
           });
+
           return {
             ok: saved.ok,
             scene: saved.scene,
@@ -469,5 +601,5 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
   })();
 
-  return true; // keep channel open for async sendResponse
+  return true;
 });
